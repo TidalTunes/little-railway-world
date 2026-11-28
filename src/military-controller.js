@@ -148,6 +148,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
         for(const id of selectedIds)if(!alive.has(id))selectedIds.delete(id);
       }
       const events=options.renderReady===false?[]:simulation.drainEvents();
+      for(const event of events)if(event.type==='scenery-crushed')settlement.crushScenery(event);
       if(matchMode){
         for(const event of events){
           if(event.type==='city-captured'||event.type==='city-awarded'){

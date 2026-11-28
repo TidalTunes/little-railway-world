@@ -40,7 +40,7 @@ function silhouette(parent,kind,palette){
   }else{
     part(0,.73,.1,.89,.86,1.60,'body');part(0,.83,.84,.72,.54,.55,'glass');part(0,.80,-1.42,.20,.19,1.65,'dark');
     part(0,1.1,-2.15,.13,.7,.55,'body');part(0,.56,-.12,2.07,.12,.34,'body');
-    for(const x of [-.52,.52])part(x,.10,0,.09,.13,1.95,'graphite');
+    for(const x of [-.52,.52])part(x,.065,0,.09,.13,1.95,'graphite');
     for(const side of[-1,1]){const toe=-side*(spec.toeIn??0),gun=joint('helicopter-fixed-gun',body,[side*.46,.34,1.36]);gun.rotation.y=toe;part(0,0,-.54,.12,.12,.34,'dark',box,gun);part(0,0,-.19,.05,.05,.38,'graphite',box,gun);}
     rotor=part(0,1.42,-.1,4.4,.04,.14,'graphite');
   }

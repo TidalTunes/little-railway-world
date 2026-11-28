@@ -1,6 +1,7 @@
 import {walkingPlacementShapes,walkingContact} from './walking-collision.js';
 import {surfaceDistance,surfaceOffset,surfaceDisplacement} from './world-surface.js';
 import {createMilitarySpatial} from './military-spatial.js';
+import {isHarvestableWood} from './harvestable-wood.js';
 
 const finitePoint=p=>Number.isFinite(p?.x)&&Number.isFinite(p?.z);
 class Heap{
@@ -14,16 +15,16 @@ class Heap{
  * triangles. Searches are local, bounded, and only occur when an order changes. */
 export function createMilitaryNavigation(world,{surfaceAt,getPlacements=()=>[]}={}){
   const distance=(a,b)=>surfaceDistance(world,a,b),offset=(p,dx,dz)=>surfaceOffset(world,p.x,p.z,dx,dz);
-  let placements=null,index=createMilitarySpatial(world),revision=0;
+  let placements=null,index=createMilitarySpatial(world),tankIndex=createMilitarySpatial(world),revision=0;
   function valid(point){if(!finitePoint(point))return false;const p=world.surface?.projection;return p?.type!=='equirectangular'||Math.abs(p.centralLatitude*Math.PI/180-point.z/p.radius)<=Math.PI/2+1e-9;}
   const contact={},terrainCache=new Map(),failedPaths=new Map(),stats={searches:0,visited:0,colliderRebuilds:0,terrainSamples:0,cacheHits:0,partialPaths:0};
   function refresh(){
-    const values=getPlacements()??[];if(values===placements)return;placements=values;index=createMilitarySpatial(world);revision++;failedPaths.clear();stats.colliderRebuilds++;
+    const values=getPlacements()??[];if(values===placements)return;placements=values;index=createMilitarySpatial(world);tankIndex=createMilitarySpatial(world);revision++;failedPaths.clear();stats.colliderRebuilds++;
     for(const item of values)for(const body of walkingPlacementShapes(world,item)){
       if(body.cameraOnly||body.support)continue;
       const radius=(body.radius??Math.hypot(body.width,body.depth)/2)+Math.hypot(body.x,body.z);
       if(!Number.isFinite(radius))continue;
-      index.insert(body,item,radius);
+      index.insert(body,item,radius);if(!isHarvestableWood(item))tankIndex.insert(body,item,radius);
     }
   }
   // Terrain is immutable during a session. A shared one-unit lattice keeps
@@ -35,7 +36,7 @@ export function createMilitaryNavigation(world,{surfaceAt,getPlacements=()=>[]}=
     const dry=corners.every(p=>p&&['ground','mountain'].includes(p.type)),outside=corners.some(p=>!p||p.type==='outside');
     return{type:outside?'outside':dry?'ground':'water',height:(a?.height??0)*(1-tx)*(1-tz)+(b?.height??0)*tx*(1-tz)+(c?.height??0)*(1-tx)*tz+(d?.height??0)*tx*tz};}
 
-  function clear(point,radius,air=false){
+  function clear(point,radius,air=false,crushTrees=false){
     if(!valid(point))return false;const ground=terrain(point.x,point.z);
     if(!ground||!Number.isFinite(ground.height)||ground.type==='outside')return false;
     if(air)return true;
@@ -45,42 +46,42 @@ export function createMilitaryNavigation(world,{surfaceAt,getPlacements=()=>[]}=
       const p=offset(point,dx,dz),edge=terrain(p.x,p.z);
       if(!edge||!['ground','mountain'].includes(edge.type)||Math.abs(edge.height-ground.height)>radius*.7+.09)return false;
     }
-    return !walkingContact(world,index.query(point,radius),point,ground.height+.01,radius,.65,contact);
+    return !walkingContact(world,(crushTrees?tankIndex:index).query(point,radius),point,ground.height+.01,radius,.65,contact);
   }
-  function segment(a,b,radius,air=false){
+  function segment(a,b,radius,air=false,crushTrees=false){
     const length=distance(a,b),steps=Math.max(1,Math.ceil(length/.65)),delta=surfaceDisplacement(world,a,b);let height=terrain(a.x,a.z)?.height;
     for(let i=1;i<=steps;i++){
-      const t=i/steps,p=offset(a,delta.x*t,delta.z*t);if(!clear(p,radius,air))return false;
+      const t=i/steps,p=offset(a,delta.x*t,delta.z*t);if(!clear(p,radius,air,crushTrees))return false;
       const next=terrain(p.x,p.z).height;if(!air&&Math.abs(next-height)>length/steps*.7+.03)return false;height=next;
     }
     return true;
   }
-  function nearest(point,radius,air=false,maxRadius=6){
+  function nearest(point,radius,air=false,maxRadius=6,crushTrees=false){
     if(!valid(point))return null;
-    if(clear(point,radius,air))return{x:point.x,z:point.z};
+    if(clear(point,radius,air,crushTrees))return{x:point.x,z:point.z};
     for(let ring=.8;ring<=maxRadius;ring+=.8)for(let n=0;n<16;n++){
-      const angle=n*Math.PI/8+ring,p=offset(point,Math.cos(angle)*ring,Math.sin(angle)*ring);if(clear(p,radius,air))return p;
+      const angle=n*Math.PI/8+ring,p=offset(point,Math.cos(angle)*ring,Math.sin(angle)*ring);if(clear(p,radius,air,crushTrees))return p;
     }
     return null;
   }
-  function path(from,to,radius,air=false,{maxNodes=300,coarse=false}={}){
-    stats.searches++;const failureKey=`${Math.round(from.x/2)}:${Math.round(from.z/2)}:${Math.round(to.x/3)}:${Math.round(to.z/3)}:${radius}:${air}:${maxNodes}:${coarse}`;
+  function path(from,to,radius,air=false,{maxNodes=300,coarse=false,crushTrees=false}={}){
+    stats.searches++;const failureKey=`${Math.round(from.x/2)}:${Math.round(from.z/2)}:${Math.round(to.x/3)}:${Math.round(to.z/3)}:${radius}:${air}:${maxNodes}:${coarse}:${crushTrees}`;
     if(failedPaths.has(failureKey)){stats.cacheHits++;return null;}
     const fail=()=>{if(failedPaths.size>=512)failedPaths.delete(failedPaths.keys().next().value);failedPaths.set(failureKey,true);return null;};
-    const end=nearest(to,radius,air);if(!end)return fail();
-    if(air&&world.surface||segment(from,end,radius,air))return[end];
+    const end=nearest(to,radius,air,6,crushTrees);if(!end)return fail();
+    if(air&&world.surface||segment(from,end,radius,air,crushTrees))return[end];
     const step=coarse?4.5:Math.max(1.1,radius*2,Math.min(3,distance(from,end)/85)),pad=coarse?110:Math.max(12,Math.min(60,distance(from,end)*.5)),delta=surfaceDisplacement(world,from,end),minX=Math.min(0,delta.x)-pad,maxX=Math.max(0,delta.x)+pad,minZ=Math.min(0,delta.z)-pad,maxZ=Math.max(0,delta.z)+pad;
     const queue=new Heap(),nodes=new Map(),cache=new Map(),key=(x,z)=>`${x}:${z}`;
     const initial={x:from.x,z:from.z,ix:0,iz:0,cost:0,score:distance(from,end),parent:null};queue.push(initial);nodes.set('0:0',initial);let found=null,closest=initial,visited=0;
     while(queue.length&&visited++<maxNodes){
       const current=queue.pop();if(current.closed)continue;current.closed=true;if(distance(current,end)<distance(closest,end))closest=current;
-      if(distance(current,end)<step*1.5&&segment(current,end,radius,air)){found=current;break;}
+      if(distance(current,end)<step*1.5&&segment(current,end,radius,air,crushTrees)){found=current;break;}
       for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
         if(!dx&&!dz)continue;const ix=current.ix+dx,iz=current.iz+dz,id=key(ix,iz),{x,z}=offset(from,ix*step,iz*step);
         if(ix*step<minX||ix*step>maxX||iz*step<minZ||iz*step>maxZ)continue;const old=nodes.get(id);if(old?.closed)continue;
-        if(!cache.has(id))cache.set(id,clear({x,z},radius,air));if(!cache.get(id))continue;
+        if(!cache.has(id))cache.set(id,clear({x,z},radius,air,crushTrees));if(!cache.get(id))continue;
         const cost=current.cost+Math.hypot(dx,dz)*step;if(old&&old.cost<=cost)continue;
-        if(!segment(current,{x,z},radius,air))continue;
+        if(!segment(current,{x,z},radius,air,crushTrees))continue;
         const node={x,z,ix,iz,cost,score:cost+distance({x,z},end)*1.25,parent:current};nodes.set(id,node);queue.push(node);
       }
     }
@@ -88,8 +89,8 @@ export function createMilitaryNavigation(world,{surfaceAt,getPlacements=()=>[]}=
     if(!found){if(distance(initial,end)-distance(closest,end)<Math.max(3,step*2))return fail();found=closest;stats.partialPaths++;}
     const raw=complete?[end]:[];for(let node=found;node!==initial;node=node.parent)raw.push({x:node.x,z:node.z});raw.reverse();
     const result=[];let previous=from;
-    for(let i=0;i<raw.length;){let next=raw.length-1;while(next>i&&!segment(previous,raw[next],radius,air))next--;result.push(raw[next]);previous=raw[next];i=next+1;}
+    for(let i=0;i<raw.length;){let next=raw.length-1;while(next>i&&!segment(previous,raw[next],radius,air,crushTrees))next--;result.push(raw[next]);previous=raw[next];i=next+1;}
     result.complete=complete;return result;
   }
-  refresh();return{refresh,clear,segment,nearest,path,terrain,get revision(){return revision;},get stats(){return{...stats,terrainCacheSize:terrainCache.size,failedCacheSize:failedPaths.size};},dispose(){placements=null;index.cells.clear();terrainCache.clear();failedPaths.clear();}};
+  refresh();return{refresh,clear,segment,nearest,path,terrain,get revision(){return revision;},get stats(){return{...stats,terrainCacheSize:terrainCache.size,failedCacheSize:failedPaths.size};},dispose(){placements=null;index.cells.clear();tankIndex.cells.clear();terrainCache.clear();failedPaths.clear();}};
 }

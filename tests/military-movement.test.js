@@ -21,10 +21,10 @@ test('helicopter climbs and descends smoothly with held Space/Shift and retains 
 
 test('helicopter softly reaches its terrain-relative ceiling and floor without overshoot',()=>{
   const {sim,unit}=fixture({surfaceAt:()=>({type:'ground',height:4})});
-  for(let i=0;i<100;i++){control(sim,{jump:true});sim.update(.05);assert.ok(unit.y<=14);assert.ok(Math.abs(unit.verticalVelocity)<=MILITARY_RULES.flight.speed);}
-  assert.equal(unit.y,14);assert.equal(unit.verticalVelocity,0);tick(sim,1,()=>control(sim,{jump:true,sprint:true}));assert.equal(unit.y,14,'opposite held controls cancel');
-  for(let i=0;i<150;i++){control(sim,{sprint:true});sim.update(.05);assert.ok(unit.y>=5.5);assert.ok(Math.abs(unit.verticalVelocity)<=MILITARY_RULES.flight.speed);}
-  assert.equal(unit.y,5.5);assert.equal(unit.verticalVelocity,0);sim.dispose();
+  for(let i=0;i<180;i++){control(sim,{jump:true});sim.update(.05);assert.ok(unit.y<=24);assert.ok(Math.abs(unit.verticalVelocity)<=MILITARY_RULES.flight.speed);}
+  assert.equal(unit.y,24);assert.equal(unit.verticalVelocity,0);tick(sim,1,()=>control(sim,{jump:true,sprint:true}));assert.equal(unit.y,24,'opposite held controls cancel');
+  for(let i=0;i<200;i++){control(sim,{sprint:true});sim.update(.05);assert.ok(unit.y>=4);assert.ok(Math.abs(unit.verticalVelocity)<=MILITARY_RULES.flight.speed);}
+  assert.equal(unit.y,4);assert.equal(unit.verticalVelocity,0);sim.dispose();
 });
 
 test('helicopter possession changes retain the chosen altitude instead of returning to five',()=>{
@@ -52,12 +52,12 @@ test('a helicopter eases upward over rising terrain without penetrating it',()=>
 });
 
 test('a helicopter at its ceiling descends smoothly before crossing a sudden terrain drop',()=>{
-  const {sim,unit,ground}=fixture({surfaceAt:(x,z)=>({type:'ground',height:z>=3?-3:0})});tick(sim,3,()=>control(sim,{jump:true}));assert.equal(unit.y,10);
-  for(let i=0;i<120;i++){const old=unit.y;control(sim,{forward:1});sim.update(.05);assert.ok(Math.abs(unit.y-old)<=.151);assert.ok(unit.y<=ground(unit.x,unit.z).height+10+.001);}
-  assert.ok(unit.z>5);assert.ok(Math.abs(unit.y-7)<.001);sim.dispose();
+  const {sim,unit,ground}=fixture({surfaceAt:(x,z)=>({type:'ground',height:z>=3?-3:0})});tick(sim,6,()=>control(sim,{jump:true}));assert.equal(unit.y,20);
+  for(let i=0;i<120;i++){const old=unit.y;control(sim,{forward:1});sim.update(.05);assert.ok(Math.abs(unit.y-old)<=.151);assert.ok(unit.y<=ground(unit.x,unit.z).height+20+.001);}
+  assert.ok(unit.z>5);assert.ok(Math.abs(unit.y-17)<.001);sim.dispose();
 });
 
-for(const [height,slope,name] of [[10,-.1,'ceiling downhill'],[1.5,.1,'floor uphill']])test(`helicopter ${name} flight retains cruise speed while following a gentle slope`,()=>{
+for(const [height,slope,name] of [[20,-.1,'ceiling downhill'],[1.5,.1,'low flight uphill']])test(`helicopter ${name} flight retains cruise speed while following a gentle slope`,()=>{
   const ground=(x,z)=>({type:'ground',height:10+slope*z}),edge=fixture({surfaceAt:ground}),middle=fixture({surfaceAt:ground});
   edge.unit.flightHeight=height;edge.unit.y=10+height;
   for(let i=0;i<100;i++){
@@ -65,7 +65,7 @@ for(const [height,slope,name] of [[10,-.1,'ceiling downhill'],[1.5,.1,'floor uph
     control(edge.sim,{forward:1});control(middle.sim,{forward:1});edge.sim.update(.05);middle.sim.update(.05);
     assert.ok(Math.abs(edge.unit.y-oldY)<=MILITARY_RULES.flight.speed*.05+.00001);
     assert.ok(Math.abs(edge.unit.verticalVelocity-oldVelocity)<=MILITARY_RULES.flight.braking*.05+.00001);
-    const clearance=edge.unit.y-ground(edge.unit.x,edge.unit.z).height;assert.ok(clearance>=1.5-.00001&&clearance<=10+.00001);
+    const clearance=edge.unit.y-ground(edge.unit.x,edge.unit.z).height;assert.ok(clearance>=MILITARY_RULES.flight.minHeight-.00001&&clearance<=MILITARY_RULES.flight.maxHeight+.00001);
   }
   assert.ok(Math.abs(edge.unit.z-middle.unit.z)<.00001,'altitude limit should not repeatedly reset horizontal velocity');assert.equal(edge.unit.speed,12);
   assert.ok(Math.abs(edge.unit.verticalVelocity-slope*12)<.00001);edge.sim.dispose();middle.sim.dispose();
@@ -73,7 +73,7 @@ for(const [height,slope,name] of [[10,-.1,'ceiling downhill'],[1.5,.1,'floor uph
 
 test('floor flight still brakes and climbs before crossing an abrupt uphill step',()=>{
   const ground=(x,z)=>({type:'ground',height:z>=3?4:0}),{sim,unit}=fixture({surfaceAt:ground});unit.flightHeight=1.5;unit.y=1.5;let paused=false;
-  for(let i=0;i<120;i++){const oldY=unit.y;control(sim,{forward:1});sim.update(.05);if(unit.z>1&&unit.z<3&&unit.speed===0)paused=true;assert.ok(Math.abs(unit.y-oldY)<=.151);assert.ok(unit.y>=ground(unit.x,unit.z).height+1.5-.00001);}
+  for(let i=0;i<120;i++){const oldY=unit.y;control(sim,{forward:1});sim.update(.05);if(unit.z>1&&unit.z<3&&unit.speed===0)paused=true;assert.ok(Math.abs(unit.y-oldY)<=.151);assert.ok(unit.y>=ground(unit.x,unit.z).height+MILITARY_RULES.flight.minHeight-.00001);}
   assert.ok(paused);assert.ok(unit.z>5);sim.dispose();
 });
 
@@ -112,4 +112,21 @@ for(const kind of ['tank','artillery'])test(`${kind} RTS travel updates independ
   const {sim}=fixture({training:false});const unit=sim.buy('teal',kind).unit;unit.x=unit.z=unit.heading=0;
   sim.command('teal',[unit.id],{type:'move',x:16,z:16});tick(sim,8);assert.ok(unit.leftTravel>0&&unit.rightTravel>0);
   const width=kind==='tank'?.84:.65;assert.ok(Math.abs(unit.leftTravel-unit.rightTravel-2*width*unit.heading)<1e-7);assert.ok(unit.leftSpeed>=0&&unit.rightSpeed>=0);sim.dispose();
+});
+
+test('helicopter skids settle on dry terrain, stay planted, and lift off with Space',()=>{
+  const {sim,unit}=fixture();tick(sim,3,()=>control(sim,{sprint:true,aimPitch:.25,right:1}));tick(sim,1,()=>control(sim,{sprint:true}));
+  assert.ok(Math.abs(unit.y)<.001);assert.equal(unit.landed,true);assert.ok(Math.abs(unit.pitch)<.001&&Math.abs(unit.roll)<.001);
+  const position={x:unit.x,z:unit.z};tick(sim,1,()=>control(sim,{forward:1}));assert.equal(unit.x,position.x);assert.equal(unit.z,position.z);assert.equal(unit.speed,0);
+  tick(sim,1,()=>control(sim,{jump:true,forward:1}));assert.equal(unit.landed,false);assert.ok(unit.y>2);assert.ok(unit.z>position.z);sim.dispose();
+});
+
+test('helicopter descent remains clear of ground vehicles and sea level',()=>{
+  const f=fixture(),tank=f.sim.units.find(u=>u.id==='tank');tank.x=tank.z=0;tick(f.sim,4,()=>control(f.sim,{sprint:true}));assert.ok(f.unit.y>=MILITARY_RULES.tank.height+.099);assert.equal(f.unit.landed,false);f.sim.dispose();
+  for(const type of ['water','ocean']){const sea=fixture({surfaceAt:()=>({type,height:-2})});tick(sea.sim,5,()=>control(sea.sim,{sprint:true}));assert.equal(sea.unit.y,MILITARY_RULES.flight.waterClearance);assert.equal(sea.unit.landed,false);sea.sim.dispose();}
+});
+
+test('an RTS move order automatically takes off a landed helicopter before traveling',()=>{
+  const f=fixture({training:false});tick(f.sim,4,()=>control(f.sim,{sprint:true}));assert.equal(f.unit.landed,true);f.sim.release('teal');
+  assert.equal(f.sim.command('teal',[f.unit.id],{type:'move',x:0,z:15}).ok,true);tick(f.sim,8);assert.ok(f.unit.z>14.5);assert.ok(f.unit.y>4.9);assert.equal(f.unit.landed,false);f.sim.dispose();
 });

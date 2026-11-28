@@ -31,7 +31,7 @@ import {createRailwayPreview} from './settlement-railway-preview.js';
 import {pickRailwayCity,pickRailwayHandle,pickRailwayAnchor,railwayCityLabel,railwayDraftDirection} from './settlement-railway-input.js';
 import {surfaceDistance,surfaceDisplacement} from './world-surface.js';
 import {walkingBuildAim} from './walking-build-aim.js';
-import {createMilitaryCollisionSource} from './military-scenery.js';
+import {createMilitaryCollisionSource,crushMilitaryTree} from './military-scenery.js';
 import {pickWorldGround} from './world-picking.js';
 
 /** Session gameplay connects the existing movement, streamed scenery and shared
@@ -387,6 +387,8 @@ export function createSettlementController({canvas,world,parent,mapParent,marker
     get railwayLines(){synchronize();return railLines;},
     getCollisionPlacements(){synchronize();return collisions;},getMilitaryCollisionPlacements(){synchronize();return militaryCollisions();},getTerrainMeshes(){synchronize();return meshes;},
     getCollisionTrains(){return collisionTrains;},
+    crushScenery(event){return crushMilitaryTree({session,detail,resourceWork,placement:event.placement,
+      direction:{x:Math.sin(event.heading),z:Math.cos(event.heading)},animate:!reducedMotion?.matches});},
     cancelPointerSelection(){releaseRailPress();pointer=null;clearCircuit();},
     keyDown(event){
       const key=event.key.toLowerCase();

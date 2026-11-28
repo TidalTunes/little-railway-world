@@ -47,14 +47,14 @@ test('the same stable combat units drive colored rigs, health, selection and hom
   const{art,camera}=fixture(t),units=[unit('s'),unit('t','tank',{x:3,shielded:true,hp:6}),unit('a','artillery',{x:-3,ownerId:'coral',team:enemy}),unit('h','helicopter',{z:-4,y:5})];
   const simulation={units,membershipRevision:1,spawnZones:zones};
   art.update(.1,{simulation,camera,mapBlend:.5,selectedIds:new Set(['s','t'])});
-  assert.equal(art.stats.units,4);assert.equal(art.stats.visible,4);assert.equal(art.stats.healthBars,3);assert.equal(art.stats.selected,2);assert.equal(art.stats.protected,1);assert.equal(art.stats.spawnZones,1);
+  assert.equal(art.stats.units,4);assert.equal(art.stats.visible,4);assert.equal(art.stats.healthBars,4);assert.equal(art.stats.selected,2);assert.equal(art.stats.protected,1);assert.equal(art.stats.spawnZones,1);
   assert.equal(art.root.getObjectByName('military-spawn-zone').children.length,3,'one home has a faint annulus and two boundaries');
   assert.equal(art.mapRoot.getObjectByName('military-map-helicopter').count,1);assert.equal(matrixPosition(art.mapRoot.getObjectByName('military-map-helicopter')).y,Math.fround(.8));
   const health=art.root.getObjectByName('military-health-detail'),background=art.root.getObjectByName('military-health-back-detail'),a=new THREE.Matrix4(),b=new THREE.Matrix4();
-  health.getMatrixAt(0,a);background.getMatrixAt(0,b);assert.ok(new THREE.Vector3().setFromMatrixScale(a).x<new THREE.Vector3().setFromMatrixScale(b).x*.51,'half-health fill is anchored within the full backplate');
+  health.getMatrixAt(1,a);background.getMatrixAt(1,b);assert.ok(new THREE.Vector3().setFromMatrixScale(a).x<new THREE.Vector3().setFromMatrixScale(b).x*.51,'half-health fill is anchored within the full backplate');
   const artillery=art.mapRoot.getObjectByName('military-map-artillery'),tint=new THREE.Color();artillery.getColorAt(0,tint);
   assert.ok(tint.toArray().every((v,i)=>Math.abs(v-militaryColors(enemy).body.toArray()[i])<1e-6));
-  art.update(.1,{simulation,camera,mapBlend:1,selectedIds:['s']});assert.equal(art.root.visible,false);assert.equal(art.mapRoot.visible,true);assert.equal(art.stats.healthBars,3);
+  art.update(.1,{simulation,camera,mapBlend:1,selectedIds:['s']});assert.equal(art.root.visible,false);assert.equal(art.mapRoot.visible,true);assert.equal(art.stats.healthBars,4);
 });
 
 test('idle armies keep GPU buffers stable and moved poses do not rebuild the shared rigs',t=>{
@@ -228,4 +228,27 @@ test('globe helicopter flashes follow the smoothed fixed muzzle without moving t
   assert.equal(art.poseFor('h').heading,pose.heading);assert.equal(art.poseFor('h').pitch,pose.pitch);
   art.update(.11,{simulation});const impact=art.stats.effects.lastImpact;
   assert.equal(impact.x,localTo.x);assert.equal(impact.y,localTo.y);assert.equal(impact.z,localTo.z);
+});
+
+
+test('infantry have health bars while only the locally possessed unit hides its overhead health',t=>{
+  const{art,camera}=fixture(t),units=[
+    unit('local','soldier',{controlledBy:'teal',shielded:true}),
+    unit('own','soldier',{x:3,hp:4,maxHp:8}),
+    unit('remote','soldier',{x:-3,ownerId:'coral',team:enemy,controlledBy:'coral'}),
+    unit('tank','tank',{z:3}),
+  ],simulation={units,membershipRevision:1};
+  const update=()=>art.update(.016,{simulation,camera,mapBlend:.5,walkingWeight:1,ownerId:'teal'});
+  update();
+  for(const[group,suffix]of[[art.root,'detail'],[art.mapRoot,'map']]){
+    const back=group.getObjectByName(`military-health-back-${suffix}`),fill=group.getObjectByName(`military-health-${suffix}`),a=new THREE.Matrix4(),b=new THREE.Matrix4();
+    assert.equal(back.count,3,'local possession hides one bar in each layer');assert.equal(fill.count,3);
+    fill.getMatrixAt(0,a);back.getMatrixAt(0,b);assert.ok(new THREE.Vector3().setFromMatrixScale(a).x<new THREE.Vector3().setFromMatrixScale(b).x*.51,'infantry health reflects damage');
+    assert.equal(group.getObjectByName(`military-shield-${suffix}`).count,1,'local protection indicator stays available');
+  }
+  units[0].controlledBy=null;units[3].controlledBy='teal';update();
+  assert.equal(art.stats.healthBars,3,'changing possession without membership changes updates immediately');
+  const back=art.root.getObjectByName('military-health-back-detail');assert.equal(back.count,3);
+  assert.ok(matrixPosition(back,2).x<0,'the remote player keeps an overhead bar when the local player possesses a vehicle');
+  units[3].controlledBy=null;update();assert.equal(art.stats.healthBars,4,'all units show health when none is locally controlled');
 });

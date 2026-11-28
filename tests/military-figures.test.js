@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createSoldierArt,createHelicopterArt} from '../src/military-figures.js';
 import {MILITARY_WEAPONS,getMilitaryForward,getMilitaryMuzzle} from '../src/military-kinematics.js';
+import {createMilitarySimulation} from '../src/military-simulation.js';
 
 const variants=[['soldier',createSoldierArt,'tracer'],['helicopter',createHelicopterArt,'tracer']];
 const paletteNames=['body','light','dark','roof','accent','trim','graphite','steel','rubber','skin','glass','canvas'];
@@ -132,5 +133,37 @@ test('soldier sprint folds the recovery knee, lifts the feet, and keeps the rifl
   for(const name of['rifle-stock','rifle-receiver','rifle-magazine']){
     const gun=new THREE.Box3().setFromObject(art.root.getObjectByName(name),true);
     assert.ok(gun.max.x<coat.min.x,`${name} sits outside the right side of the coat`);
+  }
+});
+
+
+test('helicopter landing approach keeps every physical mesh vertex above ground under full pitch and bank',()=>{
+  const cases=[['nose down',-1.25,0,0],['nose up',.65,0,0],['nose down with right bank',-1.25,1,0],
+    ['nose up with left bank',.65,-1,0],['nose down with diagonal bank',-1.25,1,1],['level with bank',0,1,0]];
+  for(const[name,aimPitch,right,forward]of cases){
+    const player={id:'teal',teamId:'teal',spawn:{x:-100,z:-100,heading:0}};
+    const world={seed:'landing-mesh',players:[player],gameplay:{match:{localPlayerId:'teal',players:[player]},
+      training:{units:[{id:'landing-helicopter',ownerId:'teal',kind:'helicopter',x:0,z:0,heading:0}]}}};
+    const simulation=createMilitarySimulation(world,{surfaceAt:()=>({type:'ground',height:0})}),art=createHelicopterArt(new THREE.Group());
+    try{
+      const aircraft=simulation.units.find(unit=>unit.id==='landing-helicopter');assert.equal(simulation.possess('teal',aircraft.id).ok,true);
+      const meshes=[],point=new THREE.Vector3();art.root.traverse(node=>{if(node.isMesh)meshes.push(node);});
+      let minimum=Infinity,worst='',maxPitch=0,maxRoll=0;
+      for(let frame=0;frame<200;frame++){
+        // Stabilize the worst attitude before descending while the pilot keeps
+        // asking for it. Final-level-pose assertions alone miss nose clipping.
+        simulation.setDirectControl('teal',{aimYaw:0,aimPitch,right,forward,sprint:frame>50});simulation.update(.05);
+        maxPitch=Math.max(maxPitch,Math.abs(aircraft.pitch));maxRoll=Math.max(maxRoll,Math.abs(aircraft.roll));
+        art.root.position.y=aircraft.y;art.pose({time:frame*.05,pitch:aircraft.pitch,roll:aircraft.roll});art.root.updateMatrixWorld(true);
+        for(const mesh of meshes){const position=mesh.geometry.attributes.position;for(let vertex=0;vertex<position.count;vertex++){
+          point.fromBufferAttribute(position,vertex).applyMatrix4(mesh.matrixWorld);
+          if(point.y<minimum){minimum=point.y;worst=`${mesh.name}, frame ${frame}, altitude ${aircraft.y}, pitch ${aircraft.pitch}, roll ${aircraft.roll}`;}
+        }}
+      }
+      assert.ok(minimum>=-1e-6,`${name} penetrated ground by ${-minimum}: ${worst}`);
+      if(aimPitch)assert.ok(maxPitch>=Math.abs(aimPitch)*.99,`${name} must exercise the full requested pitch`);
+      if(right)assert.ok(maxRoll>.1,`${name} must exercise real bank before landing`);
+      assert.equal(aircraft.landed,true);near(aircraft.y,0);near(aircraft.pitch,0);near(aircraft.roll,0);near(aircraft.speed,0);
+    }finally{simulation.dispose();art.dispose();}
   }
 });

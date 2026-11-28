@@ -156,15 +156,15 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
   function write(mesh,p,q,s,tint){const index=mesh.count++;matrix.compose(p,q,s);if(world.surface){surfaceFrame(world,p.x,p.z,surfaceMatrix);surfaceMatrix.setPosition(surfacePoint(world,p.x,p.y,p.z,projected));matrix.setPosition(0,0,0).premultiply(surfaceMatrix);}mesh.setMatrixAt(index,matrix);mesh.setColorAt(index,tint);}
   function writeBillboard(mesh,p,q,s,tint,inverse){const index=mesh.count++;matrix.compose(p,q,s).premultiply(inverse);mesh.setMatrixAt(index,matrix);mesh.setColorAt(index,tint);}
   function clearOverlays(){for(const layer of[detailOverlay,mapOverlay])for(const mesh of Object.values(layer))mesh.count=0;for(const pair of mapMarkers.values()){pair.rim.count=pair.fill.count=0;}}
-  function overlayUnit(layer,unit,pixel,camera,map,selected,walkingWeight){
+  function overlayUnit(layer,unit,pixel,camera,map,selected,walkingWeight,ownerId){
     const layerRoot=map?mapRoot:root,inverse=map?mapInverse:rootInverse;
     const ground=map?.76:(unit.groundY??unit.y-(unit.kind==='helicopter'?5:0))+.05;
     const radius=Math.max(SIZE[unit.kind]??1,map?pixel*8:0);
     if(selected){position.set(unit.x,ground,unit.z);size.set(radius,1,radius);write(layer.selection,position,IDENTITY,size,WHITE);if(!map)selectedCount++;}
     if(unit.shielded){position.set(unit.x,ground+.006,unit.z);size.set(radius+.22,1,radius+.22);write(layer.protection,position,IDENTITY,size,SHIELD);if(!map)shieldCount++;}
-    // Vehicles always show health. Infantry keep their clean silhouettes and
-    // only acquire the small shield emblem while protected by their home.
-    const health=unit.kind!=='soldier',barWidth=health?(map?29:32):0,barHeight=4;
+    // Every unit has readable world health. The locally possessed unit already
+    // has a HUD health readout, so only its overhead bar is suppressed.
+    const health=!(ownerId!=null&&unit.source.controlledBy===ownerId),barWidth=health?(unit.kind==='soldier'?(map?22:25):(map?29:32)):0,barHeight=4;
     if(!health&&!unit.shielded)return;
     const y=map?.8:unit.y+HEIGHT[unit.kind];surfacePoint(world,unit.x,y,unit.z,position).applyMatrix4(layerRoot.matrixWorld);
     position.addScaledVector(cameraUp,pixel*(map?12:8));
@@ -275,9 +275,9 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
         if(world.surface){surfaceNormal(world,unit.x,unit.z,surfaceUp).transformDirection(layerRoot.matrixWorld);if(surfaceUp.dot(view.copy(camera.position).sub(position))<=0)continue;}
         if(projected.z< -1||projected.z>1||Math.abs(projected.x)>1.12||Math.abs(projected.y)>1.12)continue;
         const pixel=pixelSize(camera,position,viewportHeight);drawn++;
-        if(mapBlend<.999&&(walkingWeight<.5||camera.position.distanceToSquared(position)<150*150))overlayUnit(detailOverlay,unit,pixel,camera,false,selected.has(unit.id),walkingWeight);
+        if(mapBlend<.999&&(walkingWeight<.5||camera.position.distanceToSquared(position)<150*150))overlayUnit(detailOverlay,unit,pixel,camera,false,selected.has(unit.id),walkingWeight,ownerId);
         if(mapBlend>.001){
-          overlayUnit(mapOverlay,unit,pixel,camera,true,selected.has(unit.id),walkingWeight);
+          overlayUnit(mapOverlay,unit,pixel,camera,true,selected.has(unit.id),walkingWeight,ownerId);
           const pair=mapMarkers.get(unit.kind),radius=pixel*(unit.kind==='soldier'?4.3:6);position.set(unit.x,.8,unit.z);quaternion.setFromAxisAngle(UP,unit.heading??0);
           size.set(radius*1.25,1,radius*1.25);write(pair.rim,position,quaternion,size,INK);size.set(radius,1,radius);write(pair.fill,position,quaternion,size,color.copy(colorFor(unit).body).lerp(WHITE,night*.12));
         }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSettlementWorld} from '../src/settlement-world.js';
 import {generateWorld,generateWorldRegion} from '../src/world-model.js';
-import {prepareMilitaryScenery,createMilitaryCollisionSource} from '../src/military-scenery.js';
+import {prepareMilitaryScenery,createMilitaryCollisionSource,crushMilitaryTree} from '../src/military-scenery.js';
 import {streamedWoodSourceId} from '../src/harvestable-wood.js';
 
 test('offscreen military scenery matches canonical detail even far from all homes',()=>{
@@ -36,4 +36,30 @@ test('saved art worlds do not generate a combat scenery catalogue',()=>{
   const world={gameplay:{military:{enabled:false}}};
   assert.deepEqual(prepareMilitaryScenery(world,()=>assert.fail('must not generate')),[]);
   assert.equal(world.gameplay.militaryScenery,undefined);
+});
+
+test('tank clearing removes shared collision once, falls trees and schedules regrowth without awarding resources',()=>{
+  const tree={id:'tree:crushed',kind:'tree',x:2,y:0,z:4},home={id:'home',kind:'house',x:8,z:8};
+  const session={spatialRevision:0,buildings:[home],shared:{removedTreeIds:new Set(),isSceneryRemoved:()=>false,touchTrees(){session.spatialRevision++;}}};
+  const get=createMilitaryCollisionSource({gameplay:{militaryScenery:[tree]}},{session});
+  const calls=[],detail={fellTree(id,options){calls.push(['fall',id,options]);return true;},removeTree(){assert.fail('resident tree should fall');}};
+  const resourceWork={trackTree(item){calls.push(['regrow',item]);}},direction={x:0,z:1};
+  assert.deepEqual(get(),[tree,home]);
+  assert.equal(crushMilitaryTree({session,detail,resourceWork,placement:tree,direction}),true);
+  assert.deepEqual(get(),[home]);assert.equal(session.spatialRevision,1);
+  assert.deepEqual(calls,[['regrow',tree],['fall',tree.id,{direction}]]);
+  assert.equal(crushMilitaryTree({session,detail,resourceWork,placement:tree,direction}),false);
+  assert.equal(crushMilitaryTree({session,detail,placement:home,direction}),false);assert.equal(calls.length,2);
+  session.shared.removedTreeIds.delete(tree.id);session.shared.touchTrees();
+  assert.deepEqual(get(),[tree,home],'regrowth restores the same canonical collision');
+});
+
+test('offscreen or reduced-motion tank clearing persists with canonical cactus IDs',()=>{
+  for(const animate of [true,false]){
+    const placement={kind:'cactus',x:12,y:0,z:5},id=streamedWoodSourceId(placement),removed=[];
+    const session={shared:{removedTreeIds:new Set(),isSceneryRemoved:()=>false,touchTrees(){}}};
+    const detail={fellTree(){assert.equal(animate,true);return false;},removeTree(id){removed.push(id);}};
+    assert.equal(crushMilitaryTree({session,detail,placement,animate}),true);
+    assert.equal(session.shared.removedTreeIds.has(id),true);assert.deepEqual(removed,[id]);
+  }
 });

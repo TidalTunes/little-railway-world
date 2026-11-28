@@ -265,3 +265,12 @@ test('packed team paint reserves WebGL attribute headroom for instancing and sce
     assert.ok(decoded.every((v,j)=>Math.abs(v-colors[key].toArray()[j])<=1/255),'palette quantization stays below one 8-bit channel step');
   }
 });
+
+
+test('helicopter landing skids reach the same ground plane in both detail levels',t=>{
+  for(const low of[false,true]){
+    const rig=compileMilitaryRig('helicopter',{low});t.after(()=>rig.dispose());
+    assert.ok(Math.abs(rig.bounds.min.y)<1e-6,`${low?'far':'near'} skid bottom lands at unit.y without a hidden altitude offset`);
+    assert.ok(rig.bounds.max.y>1,'fuselage and rotor remain above the landing plane');
+  }
+});

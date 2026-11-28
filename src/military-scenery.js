@@ -1,5 +1,17 @@
 import {isHarvestableWood,streamedWoodSourceId} from './harvestable-wood.js';
 
+/** Vehicle clearing shares the harvesting removal ledger, but awards nothing.
+ * The renderer remembers offscreen removals when those cells stream back in. */
+export function crushMilitaryTree({session,detail,resourceWork,placement,direction,animate=true}){
+  if(!isHarvestableWood(placement))return false;
+  const id=streamedWoodSourceId(placement),shared=session.shared;
+  if(shared.removedTreeIds.has(id)||shared.isSceneryRemoved(placement))return false;
+  shared.removedTreeIds.add(id);shared.touchTrees();
+  resourceWork?.trackTree({...placement,id});
+  if(!animate||!detail.fellTree(id,{direction}))detail.removeTree(id);
+  return true;
+}
+
 /** CPU-only canonical placements for the small combat island. Generate them
  * in the world worker, with the exact same regions/IDs as streamed detail. */
 export function prepareMilitaryScenery(world,generateRegion){
