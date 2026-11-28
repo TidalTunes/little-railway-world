@@ -61,7 +61,7 @@ test('a first enemy on the muzzle ray intercepts a shot aimed behind it',()=>{
 test('manual aim respects tank depression, blind radius and bounded gun travel',()=>{
   const f=fixture([at('tank')]);f.sim.possess('teal','tank');const point={x:0,y:0,z:2};tick(f.sim,4,()=>aim(f.sim,point,{fire:true}));assert.equal(f.sim.stats.shots,0);
   const distant={x:0,y:1.15,z:100};tick(f.sim,3,()=>aim(f.sim,distant));f.sim.drainEvents();tick(f.sim,.05,()=>aim(f.sim,distant,{fire:true}));
-  const shot=f.sim.drainEvents().find(e=>e.type==='shot');assert.ok(shot);assert.ok(Math.hypot(shot.to.x-shot.from.x,shot.to.y-shot.from.y,shot.to.z-shot.from.z)<=MILITARY_RULES.tank.range+.001);f.sim.dispose();
+  const shot=f.sim.drainEvents().find(e=>e.type==='shot');assert.ok(shot);const flightDistance=Math.hypot(shot.to.x-shot.from.x,shot.to.y-shot.from.y,shot.to.z-shot.from.z);assert.ok(flightDistance<=MILITARY_RULES.tank.range+.001);assert.ok(shot.duration>.3&&shot.duration<.35,'a distant shell arrives in under half the old 0.7 seconds');assert.ok(Math.abs(flightDistance/shot.duration-300)<1e-8,'shell speed follows distance rather than a fixed travel time');f.sim.dispose();
 });
 
 for(const kind of ['tank','helicopter'])test(`${kind} manual body impacts apply full direct damage, with splash reserved for nearby bodies`,()=>{
@@ -119,13 +119,13 @@ test('infantry camera-relative diagonal movement keeps normal speed rather than 
   assert.ok(unit.x>1&&unit.z>1);assert.ok(Math.hypot(unit.x,unit.z)<=MILITARY_RULES.soldier.speed);assert.ok(Math.abs(unit.heading-Math.PI/2)<.001);f.sim.dispose();
 });
 
-test('infantry has doubled cadence, half damage, long reach and bounded ADS spread',()=>{
-  assert.equal(MILITARY_RULES.soldier.interval,.45);assert.equal(MILITARY_RULES.soldier.attack,.5);assert.equal(MILITARY_RULES.soldier.range,55);
+test('infantry sustains triple cadence with light damage, long reach and bounded ADS spread',()=>{
+  assert.equal(MILITARY_RULES.soldier.interval,.15);assert.equal(MILITARY_RULES.soldier.attack,.5);assert.equal(MILITARY_RULES.soldier.range,55);
   function run(ads){
     const f=fixture([at('soldier')]),unit=f.sim.units.find(u=>u.id==='soldier'),point={x:0,y:2,z:40};f.sim.possess('teal','soldier');
     const control=fire=>f.sim.setDirectControl('teal',{aimYaw:0,aimAt:point,aim:ads,fire});tick(f.sim,3,()=>control(false));f.sim.drainEvents();
     const nominal=getMilitaryForward(unit);tick(f.sim,4.5,()=>control(true));const shots=f.sim.drainEvents().filter(e=>e.type==='shot');
-    assert.ok(shots.length>=10);assert.equal(unit.shotSequence,shots.length);assert.equal(unit.lastShotAt,shots.at(-1).time);
+    assert.ok(shots.length>=30&&shots.length<=31,'held fire sustains roughly 6.7 rounds per second');assert.equal(unit.shotSequence,shots.length);assert.equal(unit.lastShotAt,shots.at(-1).time);
     const angles=shots.map(e=>Math.acos(Math.min(1,e.forward.x*nominal.x+e.forward.y*nominal.y+e.forward.z*nominal.z)));
     const maximum=ads?MILITARY_RULES.soldier.aimSpread:MILITARY_RULES.soldier.spread;
     assert.ok(angles.every(angle=>angle<=maximum+1e-8));assert.ok(angles.some(angle=>angle>maximum*.6));assert.ok(shots.every(e=>e.duration<.24&&e.duration>.15));f.sim.dispose();return Math.max(...angles);
@@ -140,10 +140,10 @@ test('sprint animation state follows actual infantry sprint input and aiming can
 });
 
 test('heavy tanks reach a higher cruise speed through slow acceleration rather than a speed snap',()=>{
-  assert.equal(MILITARY_RULES.tank.range,110);assert.equal(MILITARY_RULES.artillery.range,50);assert.equal(MILITARY_RULES.tank.speed,6);
+  assert.equal(MILITARY_RULES.tank.range,110);assert.equal(MILITARY_RULES.artillery.range,50);assert.equal(MILITARY_RULES.tank.speed,9);
   const f=fixture([at('tank')]),unit=f.sim.units.find(u=>u.id==='tank');f.sim.possess('teal','tank');
-  tick(f.sim,1,()=>f.sim.setDirectControl('teal',{forward:1,aimYaw:0}));assert.ok(unit.speed>1.2&&unit.speed<=1.25+.001);assert.ok(unit.z<1);
-  tick(f.sim,5,()=>f.sim.setDirectControl('teal',{forward:1,aimYaw:0}));assert.equal(unit.speed,6);assert.ok(unit.z>18);f.sim.dispose();
+  tick(f.sim,1,()=>f.sim.setDirectControl('teal',{forward:1,aimYaw:0}));assert.ok(unit.speed>1.9&&unit.speed<=2+.001);assert.ok(unit.z<1.1);
+  tick(f.sim,5,()=>f.sim.setDirectControl('teal',{forward:1,aimYaw:0}));assert.equal(unit.speed,9);assert.ok(unit.z>33);f.sim.dispose();
 });
 
 test('helicopter has camera-relative strafe, smooth reversal and fixed altitude',()=>{

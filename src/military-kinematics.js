@@ -9,7 +9,7 @@ export const MILITARY_WEAPONS=Object.freeze({
 });
 export const MILITARY_MOTION=Object.freeze({
   soldier:Object.freeze({turnRate:5.5,acceleration:10,braking:14}),
-  tank:Object.freeze({turnRate:.9,acceleration:1.25,braking:2.5}),
+  tank:Object.freeze({turnRate:.9,acceleration:2,braking:4}),
   artillery:Object.freeze({turnRate:1.15,acceleration:.8,braking:2}),
   helicopter:Object.freeze({turnRate:2.8,acceleration:4,braking:6}),
 });
