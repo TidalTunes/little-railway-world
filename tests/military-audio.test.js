@@ -44,7 +44,7 @@ test('original combat clips are deterministic, distinct, finite and cleanly boun
     let peak=0,energy=0,sum=0;for(const sample of a){assert.ok(Number.isFinite(sample));peak=Math.max(peak,Math.abs(sample));energy+=sample**2;sum+=sample;}
     assert.ok(peak>.1&&peak<=.821,`${kind} has an audible bounded transient`);assert.ok(Math.abs(sum/a.length)<.02);assert.ok(Math.sqrt(energy/a.length)>.025);fingerprints.add([...a.slice(100,110)].join(','));
   }
-  assert.equal(fingerprints.size,8);assert.throws(()=>synthesizeMilitarySound('unknown'),/Unknown/);assert.throws(()=>synthesizeMilitarySound('rifle',{sampleRate:100}),/sample rate/);
+  assert.equal(fingerprints.size,Object.keys(MILITARY_SOUND_DURATIONS).length);assert.throws(()=>synthesizeMilitarySound('unknown'),/Unknown/);assert.throws(()=>synthesizeMilitarySound('rifle',{sampleRate:100}),/sample rate/);
 });
 
 test('context unlock needs a trusted gesture; buffered sounds never replay from a locked frame',t=>{
@@ -82,6 +82,23 @@ test('impact and destruction sounds follow outcome events rather than predicting
   const at={x:0,y:0,z:0};f.audio.update(.1,{...f.options,events:[{type:'damage',amount:3,unitId:'first'},{type:'impact',kind:'soldier',position:at,time:1},{type:'destroyed',kind:'tank',position:at,time:1}]});
   assert.equal(f.audio.stats.played,2);assert.equal(f.audio.stats.buffers,2);
   assert.ok(f.sources.some(source=>source.buffer.duration===MILITARY_SOUND_DURATIONS.blast));assert.ok(f.sources.some(source=>source.buffer.duration===MILITARY_SOUND_DURATIONS.ricochet));
+});
+
+test('helicopter volleys use short capped machinegun cracks while heavy impacts retain priority',t=>{
+  const f=fixture(t);f.audio.unlock();
+  for(let frame=0;frame<40;frame++){
+    f.context.advance(.075);
+    const events=Array.from({length:24},(_,index)=>f.shot('helicopter',index%8,index+frame*24));
+    if(frame===20)events.push({type:'destroyed',kind:'tank',position:{x:0,y:0,z:0},time:frame});
+    f.audio.update(.075,{...f.options,events});
+    assert.ok(f.audio.stats.machinegunVoices<=MILITARY_AUDIO_RULES.maxMachineguns);
+    assert.ok(f.audio.stats.voices<=MILITARY_AUDIO_RULES.maxVoices);
+  }
+  const machinegunSamples=Math.ceil(MILITARY_SOUND_DURATIONS.machinegun*MILITARY_AUDIO_RULES.sampleRate);
+  assert.equal(f.sources.filter(source=>source.buffer.length===machinegunSamples).length,40,'one actual round can sound every 75ms without a synthetic burst backlog');
+  assert.ok(f.sources.some(source=>source.buffer.duration===MILITARY_SOUND_DURATIONS.blast));
+  assert.equal(f.sources.filter(source=>source.buffer.duration===MILITARY_SOUND_DURATIONS.rocket).length,0);
+  assert.ok(f.audio.stats.dropped>800);f.audio.setMuted(true);assert.equal(f.audio.stats.machinegunVoices,0);
 });
 
 test('pause, mute and tab hiding stop current voices and discard sounds until resumed',async t=>{
@@ -124,7 +141,8 @@ test('sound prewarming compiles one clip per idle turn and cancels for pause, mu
   f.audio.update(0,{...f.options,paused:true});assert.equal(f.idle.size,0);
   await Promise.resolve();await Promise.resolve();f.audio.update(.1,f.options);await Promise.resolve();await Promise.resolve();assert.equal(f.idle.size,1);
   f.audio.setMuted(true);assert.equal(f.idle.size,0);f.audio.setMuted(false);await Promise.resolve();await Promise.resolve();
-  for(let i=0;i<24;i++)f.flushIdle();assert.equal(f.audio.stats.buffers,24);assert.equal(f.idle.size,0);assert.ok(f.audio.stats.bufferBytes<1500000);
+  const clips=Object.keys(MILITARY_SOUND_DURATIONS).length*MILITARY_AUDIO_RULES.variants;
+  for(let i=0;i<clips;i++)f.flushIdle();assert.equal(f.audio.stats.buffers,clips);assert.equal(f.idle.size,0);assert.ok(f.audio.stats.bufferBytes<1500000);
   f.audio.dispose();assert.equal(f.idle.size,0);assert.equal(f.audio.stats.buffers,0);
 });
 

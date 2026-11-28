@@ -94,7 +94,7 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
       write(nodes['body-name'],unit?names[unit.kind]:'Choose a unit');
       nodes.health.style.width=`${Math.max(0,Math.min(1,(unit?.hp??0)/(unit?.maxHp??MILITARY_RULES[unit?.kind]?.health??1)))*100}%`;
       write(nodes['view-label'],training?(next.walking?'Map':'Control'):tps?'Deploy':next.walking?'Map':'Control');write(nodes['picker-title'],training?'Test units':tps?'Allied units':'Your units');
-      nodes.crosshair.hidden=!next.walking||next.building||!unit||open||!!decision;
+      nodes.crosshair.hidden=!!next.overhead||!next.walking||next.building||!unit||open||!!decision;
       if(noticeTime>0){noticeTime-=dt;if(noticeTime<=0)nodes.notice.hidden=true;}
       if(!decision&&queue.length)startDecision(queue.shift());
       if(decision?.type==='city-founded'&&decisionTime<2.4){decisionTime+=dt;const candidates=decision.candidates??[];write(nodes.winner,participant(candidates[Math.floor(decisionTime*12)%candidates.length]));if(decisionTime>=2.4)finishDecision();}

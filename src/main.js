@@ -59,7 +59,7 @@ let model,worldRoot,detail,trains=[],railway,life,authoring,mapWorld,surfaceShel
 let walker,walkingDetail,characterMarker,clockHands,walkSpawn,entryFrame=false,walkingMode=false,walkingBuffersReady=false;
 let settlement,localLighting,military,matchStartPending=false;
 function refreshCanvasCursor(){
-  const mode=settlement?.building?'build':walkingMode&&canvas.dataset.pointerLocked!=='false'?'hidden':'overview';
+  const mode=settlement?.building?'build':walkingMode&&!walker?.overhead&&canvas.dataset.pointerLocked!=='false'?'hidden':'overview';
   if(canvas.dataset.cursor!==mode)canvas.dataset.cursor=mode;
 }
 let transitionMapStart=0,renderedMapBlend=0;
@@ -99,7 +99,7 @@ const view=createViewController({canvas,camera,scene,mapScene,reducedMotion,
 });
 const {navigation,controls}=view;
 const walkingInput=createWalkingInput(canvas,{isActive:()=>walkingMode||characterTransition.active,onToggle:()=>walkingMode?leaveWalking():enterWalking(),onExit:leaveWalking,
-  combat:()=>!!military?.matchMode,canLook:()=>!military?.modal,
+  combat:()=>!!military?.matchMode,canLook:()=>!military?.modal&&!walker?.overhead,
   onLockChange:locked=>{canvas.dataset.pointerLocked=String(locked);refreshCanvasCursor();},
   onKey:event=>{
     if(model?.gameplay?.training&&['e','b','t','r','enter'].includes(event.key.toLowerCase()))return true;
@@ -299,7 +299,7 @@ async function loadWorld(input={}){
     if(walkSpawn)walkingDetail.update(walkSpawn,{visible:false});
     canvas.dataset.cities=String(model.cities.length);canvas.dataset.trains=String(trains.length);
     canvas.dataset.surface=surfaceFor(model)?'sphere':'plane';
-    if(model.gameplay?.training)canvas.setAttribute('aria-label','Combat test range. Keys 1–4 switch directly between infantry, tank, artillery and helicopter. Q opens the unit roster. WASD moves; mouse or arrow keys aim the crosshair; left click fires. Space jumps and Shift runs as infantry. V switches between ground and overview. Enemy targets reset after three seconds.');
+    if(model.gameplay?.training)canvas.setAttribute('aria-label','Combat test range. Keys 1–4 switch directly between infantry, tank, artillery and helicopter. Q opens the unit roster. WASD moves; mouse or arrow keys aim the crosshair; left click fires. Hold right click for sights; artillery right click toggles overhead targeting. Space jumps and Shift runs as infantry. V switches between ground and overview. Enemy targets reset after three seconds.');
     else if(settlement)canvas.setAttribute('aria-label','Team match. V changes between field control and map command; Q chooses a unit. WASD moves, mouse or arrow keys aim the crosshair, left click fires, E harvests, B builds, and Space jumps as infantry. Railway settlement. Explore on foot, build your town, and connect directed railway circuits. Select tracks in overview to add trains. Recruit infantry, tanks, artillery and helicopters with 1–4. Drag to select units in overview, then right-click to move or attack. Middle-drag or WASD moves the strategy camera.');
     else canvas.setAttribute('aria-label',artCanvasDescription);
     if(document.activeElement===document.body)canvas.focus({preventScroll:true});
@@ -386,9 +386,13 @@ function frame(now){
       const prepared=settlement?settlement.prepareInput(input):input;
       if(military?.matchMode){
         if(military.controlledUnit){
-          walker.followUnit(military.renderUnit??military.controlledUnit,dt,prepared);
+          const wasOverhead=walker.overhead;
+          walker.followUnit(military.renderUnit??military.controlledUnit,dt,{...prepared,reducedMotion:reducedMotion.matches});
+          // The right-click is sampled on this frame; its user activation is
+          // still live, and the returning shoulder camera now allows locking.
+          if(wasOverhead&&!walker.overhead&&prepared.aimPressed)walkingInput.requestLook();
           const ready=detail.hasCoverageAt(walker.position,2);
-          military.control(ready?prepared:{...prepared,forward:0,right:0,fire:false},walker);
+          military.control(ready?prepared:{...prepared,forward:0,right:0,fire:false,cancelFire:true},walker);
         }
       }else walker.update(dt,prepared);
       if(walker.stats.swings>swings)settlement?.onSwing();
@@ -402,7 +406,7 @@ function frame(now){
     renderedMapBlend=blend;
     if(groundLayer)worldRoot.scale.set(1,1,1);
     const overviewSpan=Math.max((camera.right-camera.left)/camera.zoom,(camera.top-camera.bottom)/camera.zoom);
-    const groundRadius=characterTransition.active&&!walkingMode?Math.min(140,Math.max(40,overviewSpan*.55)):40;
+    const groundRadius=characterTransition.active&&!walkingMode?Math.min(140,Math.max(40,overviewSpan*.55)):(military?.matchMode?150:40);
     let groundFocus=walker?.initialized?walker.position:walkSpawn;
     detail.update(activeCamera,{mapBlend:groundLayer||view.wantsDetail?0:1,target:focus,budgetMs:2,
       groundFocus,groundRadius,groundOnly:groundLayer,
@@ -424,8 +428,8 @@ function frame(now){
       for(const batch of walkingDetail.root.children)geometryUploader.upload(batch);
       walkingBuffersReady=true;
     }
-    scene.fog.near=Math.exp(THREE.MathUtils.lerp(Math.log(1e6),Math.log(28),walkingWeight));
-    scene.fog.far=Math.exp(THREE.MathUtils.lerp(Math.log(2e6),Math.log(85),walkingWeight));
+    scene.fog.near=Math.exp(THREE.MathUtils.lerp(Math.log(1e6),Math.log(military?.matchMode?85:28),walkingWeight));
+    scene.fog.far=Math.exp(THREE.MathUtils.lerp(Math.log(2e6),Math.log(military?.matchMode?220:85),walkingWeight));
     if(!shaderReady&&!shaderJob){
       const version=loadingVersion;
       renderer.shadowMap.enabled=true;

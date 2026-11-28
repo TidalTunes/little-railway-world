@@ -3,11 +3,11 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {C} from './palette.js';
 import {applySceneStyle} from './scene-style.js';
 
-const DURATIONS=Object.freeze({tracer:.3,shell:.7,arc:1.4,rocket:.8});
+const DURATIONS=Object.freeze({tracer:.08,shell:.7,arc:1.4,rocket:.8});
 const SURFACES=new Set(['grass','sand','water','stone']);
 const CONTACTS=new Set(['footstep','track','rotor']);
 const TRAIL_STEP=.075,TAU=Math.PI*2;
-const HOT=new THREE.Color('#fff3bd'),FLAME=new THREE.Color('#ff9b36'),EMBER=new THREE.Color('#e96c28');
+const HOT=new THREE.Color('#fff3bd'),BULLET=new THREE.Color('#d5d2b9'),FLAME=new THREE.Color('#ff9b36'),EMBER=new THREE.Color('#e96c28');
 const noise=n=>{const value=Math.sin(n*127.1+311.7)*43758.5453;return value-Math.floor(value);};
 const clamp=(value,low,high)=>Math.max(low,Math.min(high,value));
 const coordinate=value=>Number.isFinite(value)&&Math.abs(value)<=1e7;
@@ -147,9 +147,9 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     if(typeof value==='string'&&(/^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(value)||Object.hasOwn(THREE.Color.NAMES,value.toLowerCase()))){inputColor.set(value.toLowerCase());return true;}
     return false;
   }
-  function particle({born=time,life=.5,x,y,z,vx=0,vy=0,vz=0,gravity=0,size=.1,aspect=1,heading=0,spin=0,alpha=.5,tint=C.soilLight,mode='dust'}){
+  function particle({born=time,life=.5,x,y,z,vx=0,vy=0,vz=0,gravity=0,size=.1,aspect=1,heading=0,spin=0,alpha=.5,tint=C.soilLight,mode='dust',glow=true}){
     const slot=acquire(particles);if(!slot)return;
-    Object.assign(slot,{born,life,x,y,z,vx,vy,vz,gravity,size,aspect,heading,spin,alpha,mode,r:tint.r,g:tint.g,b:tint.b});
+    Object.assign(slot,{born,life,x,y,z,vx,vy,vz,gravity,size,aspect,heading,spin,alpha,mode,glow,r:tint.r,g:tint.g,b:tint.b});
     particles.nextExpiry=Math.min(particles.nextExpiry,born+life);
   }
   function mark({born=time,life=3,x,y,z,sx=.2,sz=.2,heading=0,alpha=.2,tint=C.soil,expand=0}){
@@ -172,18 +172,18 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
       ||input.groundY!==undefined&&!coordinate(input.groundY))return reject('invalid-trajectory');
     const shot=acquire(projectiles);if(!shot)return {ok:false,code:'capacity-zero'};
     const {from,to,kind}=input,distance=Math.hypot(to.x-from.x,to.y-from.y,to.z-from.z);
-    Object.assign(shot,{kind,surface,born:time,duration:input.duration??DURATIONS[kind],fx:from.x,fy:from.y,fz:from.z,tx:to.x,ty:to.y,tz:to.z,
+    Object.assign(shot,{kind,surface,born:time,duration:input.duration??(kind==='tracer'?clamp(distance/180,.025,.4):DURATIONS[kind]),fx:from.x,fy:from.y,fz:from.z,tx:to.x,ty:to.y,tz:to.z,
       height:input.arcHeight??(kind==='arc'?clamp(distance*.35,1.5,12):0),groundY:input.groundY??to.y,nextTrail:1,r:inputColor.r,g:inputColor.g,b:inputColor.b});
     const id=shot.serial;fired++;
-    const strength=kind==='tracer'?.14:kind==='arc'?.42:.29;
-    particle({x:from.x,y:from.y,z:from.z,life:.12,size:strength,aspect:1.3,tint:HOT,alpha:1,mode:'flash',heading:noise(id)*TAU});
-    particle({x:from.x,y:from.y,z:from.z,life:.20,size:strength*.9,tint:FLAME,alpha:.85,mode:'flash'});
+    const bullet=kind==='tracer',strength=bullet?.045:kind==='arc'?.42:.29;
+    particle({x:from.x,y:from.y,z:from.z,life:bullet?.045:.12,size:strength,aspect:1.3,tint:bullet?BULLET:HOT,alpha:bullet?.7:1,mode:'flash',glow:!bullet,heading:noise(id)*TAU});
+    if(!bullet)particle({x:from.x,y:from.y,z:from.z,life:.20,size:strength*.9,tint:FLAME,alpha:.85,mode:'flash'});
     return {ok:true,id,duration:shot.duration};
   }
   function impact(shot){
     impacts++;lastImpact={id:shot.serial,kind:shot.kind,surface:shot.surface,x:shot.tx,y:shot.ty,z:shot.tz,time};
     const water=shot.surface==='water',stone=shot.surface==='stone',sand=shot.surface==='sand';
-    const count=shot.kind==='tracer'?4:shot.kind==='arc'?12:8,force=shot.kind==='tracer'?.55:shot.kind==='arc'?1.3:1;
+    const count=shot.kind==='tracer'?3:shot.kind==='arc'?12:8,force=shot.kind==='tracer'?.38:shot.kind==='arc'?1.3:1;
     const tint=water?C.foam:stone?C.rockLight:sand?C.sand:C.soilLight;
     for(let index=0;index<count;index++){
       const seed=shot.serial*31+index*7,angle=noise(seed)*TAU,speed=(.32+noise(seed+1)*.9)*force;
@@ -194,7 +194,7 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     }
     if(!water){
       const explosive=shot.kind!=='tracer';
-      particle({x:shot.tx,y:shot.ty+.15,z:shot.tz,life:explosive?.22:.09,size:explosive?.7*force:.11,tint:HOT,alpha:1,mode:'flash'});
+      if(explosive||stone)particle({x:shot.tx,y:shot.ty+.15,z:shot.tz,life:explosive?.22:.045,size:explosive?.7*force:.035,tint:explosive?HOT:BULLET,alpha:explosive?1:.6,mode:'flash',glow:explosive});
       if(explosive)for(let i=0;i<5;i++){
         const angle=noise(shot.serial*13+i)*TAU,speed=.5+noise(shot.serial+i)*1.2;
         particle({x:shot.tx,y:shot.ty+.15,z:shot.tz,vx:Math.sin(angle)*speed,vy:.9,vz:Math.cos(angle)*speed,life:.45+i*.045,size:.26*force,tint:i%2?FLAME:EMBER,alpha:.8,mode:'fire'});
@@ -283,9 +283,9 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     for(const target of batches)target.count=0;
     for(const shot of projectiles.slots)if(shot.active){
       pose(shot,time);rotation.setFromUnitVectors(forward,direction);
-      if(shot.kind==='tracer'){scale.set(.035,.035,.55);write(lightBatch,shot,.95,HOT);}
+      if(shot.kind==='tracer'){scale.set(.012,.012,.46);write(lightBatch,shot,.76,BULLET);}
       else{scale.setScalar(shot.kind==='rocket'?1.45:shot.kind==='arc'?1.2:1);write(shot.kind==='rocket'?rocketBatch:shellBatch,shot,1);}
-      scale.setScalar(shot.kind==='tracer'?.20:shot.kind==='rocket'?.43:.32);write(glowBatch,shot,.5,HOT);
+      if(shot.kind!=='tracer'){scale.setScalar(shot.kind==='rocket'?.43:.32);write(glowBatch,shot,.5,HOT);}
     }
     for(const slot of particles.slots)if(slot.active){
       const age=time-slot.born,u=clamp(age/slot.life,0,1),fade=(1-u)*(1-u);
@@ -295,7 +295,7 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
       scale.set(size,size*slot.aspect,size);
       const luminous=slot.mode==='flash'||slot.mode==='fire';
       write(luminous?lightBatch:particleBatch,slot,slot.alpha*fade);
-      if(luminous){scale.multiplyScalar(slot.mode==='flash'?3.6:2.4);write(glowBatch,slot,slot.alpha*fade*.55);}
+      if(luminous&&slot.glow){scale.multiplyScalar(slot.mode==='flash'?3.6:2.4);write(glowBatch,slot,slot.alpha*fade*.55);}
     }
     for(const slot of marks.slots)if(slot.active){
       const u=clamp((time-slot.born)/slot.life,0,1);position.set(slot.x,slot.y,slot.z);rotation.setFromAxisAngle(up,slot.heading);
@@ -317,8 +317,8 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
       let i=0;while(i<candidates.length&&candidates[i].score>=score)i++;if(i<lights.length){candidates.splice(i,0,candidate);if(candidates.length>lights.length)candidates.pop();}
     };
     if(mapBlend<.99&&!reducedMotion){
-      for(const shot of projectiles.slots)if(shot.active){pose(shot,time);choose(position.x,position.y,position.z,shot.kind==='tracer'?2:7,shot.kind==='tracer'?4:7,shot);}
-      for(const slot of particles.slots)if(slot.active&&(slot.mode==='flash'||slot.mode==='fire')){
+      for(const shot of projectiles.slots)if(shot.active&&shot.kind!=='tracer'){pose(shot,time);choose(position.x,position.y,position.z,7,7,shot);}
+      for(const slot of particles.slots)if(slot.active&&slot.glow&&(slot.mode==='flash'||slot.mode==='fire')){
         const age=time-slot.born,fade=(1-clamp(age/slot.life,0,1))**2;
         choose(slot.x+slot.vx*age,slot.y+slot.vy*age,slot.z+slot.vz*age,slot.size*55*fade,Math.min(15,5+slot.size*7),slot);
       }

@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Group,Vector3} from 'three';
+import {createTpsRangeWorld} from '../src/tps-range-world.js';
+import {generateWorld,worldSurface} from '../src/world-model.js';
+import {surfacePoint} from '../src/world-surface.js';
+import {createMilitarySimulation} from '../src/military-simulation.js';
+import {createMilitaryTrajectory} from '../src/military-trajectory.js';
+
+const source=generateWorld(createTpsRangeWorld(),{detail:'network'});
+const globe={type:'sphere',radius:100,complete:true,origin:{longitude:0,latitude:0},projection:{type:'equirectangular',radius:100,centralLongitude:0,centralLatitude:0}};
+const near=(a,b,tolerance=1e-5)=>assert.ok(Math.abs(a-b)<=tolerance,`${a} differs from ${b}`);
+function fixture(surface){
+  const world=surface?{...source,surface}:source,sim=createMilitarySimulation(world),parent=new Group(),guide=createMilitaryTrajectory(parent,world),unit=sim.units.find(u=>u.id==='range-artillery');
+  sim.possess('teal',unit.id);
+  for(let i=0;i<100;i++){sim.setDirectControl('teal',{aimYaw:0,aimAt:{x:unit.x,y:0,z:20}});sim.update(.05);}
+  const preview=sim.aimPreview('teal'),arc=guide.root.children.find(child=>child.isLine),ring=guide.root.children.find(child=>child.isMesh);
+  return{world,sim,parent,guide,unit,preview,arc,ring,dispose(){guide.dispose();sim.dispose();}};
+}
+
+for(const [name,surface] of [['flat',undefined],['globe',globe]])test(`the ${name} artillery guide matches the authoritative endpoints, curved midpoint and splash radius`,()=>{
+  const f=fixture(surface);
+  try{
+    assert.ok(f.preview.valid);f.guide.update(f.unit,f.preview,true);assert.equal(f.guide.root.visible,true);
+    const positions=f.arc.geometry.getAttribute('position'),start=new Vector3().fromBufferAttribute(positions,0),middle=new Vector3().fromBufferAttribute(positions,32),end=new Vector3().fromBufferAttribute(positions,64);
+    assert.equal(positions.count,65);
+    for(const axis of ['x','y','z']){near(start[axis],f.preview.localFrom[axis]);near(end[axis],f.preview.localTo[axis]);}
+    near(middle.x,(start.x+end.x)*.5);near(middle.z,(start.z+end.z)*.5);near(middle.y,(start.y+end.y)*.5+f.preview.arcHeight);
+    assert.ok(start.applyMatrix4(f.arc.matrix).distanceTo(surfacePoint(f.world,f.preview.from.x,f.preview.from.y,f.preview.from.z))<1e-5);
+    assert.ok(end.applyMatrix4(f.arc.matrix).distanceTo(surfacePoint(f.world,f.preview.to.x,f.preview.to.y,f.preview.to.z))<1e-5);
+    const to=f.preview.to,terrain=worldSurface(f.world,to.x,to.z),expected=surfacePoint(f.world,to.x,Math.max(to.y,terrain.height)+.055,to.z),ringPosition=new Vector3().setFromMatrixPosition(f.ring.matrix),scale=new Vector3().setFromMatrixScale(f.ring.matrix);
+    assert.ok(ringPosition.distanceTo(expected)<1e-8);for(const axis of ['x','y','z'])near(scale[axis],f.preview.splash,1e-8);
+    const ringPoints=f.ring.geometry.getAttribute('position');let outerRadius=0;
+    for(let i=0;i<ringPoints.count;i++)outerRadius=Math.max(outerRadius,new Vector3().fromBufferAttribute(ringPoints,i).applyMatrix4(f.ring.matrix).distanceTo(ringPosition));
+    near(outerRadius,f.preview.splash,1e-6);
+  }finally{f.dispose();}
+});
+
+test('the artillery guide hides without a preview, without a unit or when its caller leaves artillery view',()=>{
+  const f=fixture();
+  try{
+    assert.equal(f.guide.root.visible,false);f.guide.update(f.unit,f.preview,true);assert.equal(f.guide.root.visible,true);
+    f.guide.update(f.unit,null,true);assert.equal(f.guide.root.visible,false);
+    f.guide.update(null,f.preview,true);assert.equal(f.guide.root.visible,false);
+    f.guide.update({...f.unit,kind:'tank'},f.preview,false);assert.equal(f.guide.root.visible,false);
+    f.guide.update(f.unit,{localFrom:f.preview.localFrom},true);assert.equal(f.guide.root.visible,false);
+    f.guide.update(f.unit,f.preview,true);assert.equal(f.guide.root.visible,true,'a later valid aim restores the same guide');
+  }finally{f.dispose();}
+});
+
+test('aim updates reuse the same meshes, geometry, material and position buffer',()=>{
+  const f=fixture();
+  try{
+    const children=[...f.guide.root.children],geometries=children.map(child=>child.geometry),materials=children.map(child=>child.material),attribute=f.arc.geometry.getAttribute('position'),buffer=attribute.array,version=attribute.version;
+    for(let i=0;i<120;i++){
+      const dx=i*.001,preview={...f.preview,localTo:{...f.preview.localTo,x:f.preview.localTo.x+dx},to:{...f.preview.to,x:f.preview.to.x+dx},arcHeight:f.preview.arcHeight+dx,valid:i%2===0};
+      f.guide.update(f.unit,preview,true);
+    }
+    assert.deepEqual(f.guide.root.children,children);assert.deepEqual(children.map(child=>child.geometry),geometries);assert.deepEqual(children.map(child=>child.material),materials);
+    assert.equal(f.arc.geometry.getAttribute('position'),attribute);assert.equal(attribute.array,buffer);assert.equal(attribute.version,version+120);assert.equal(f.parent.children.length,1);
+    assert.ok([...buffer].every(Number.isFinite));assert.equal(f.arc.frustumCulled,false);assert.equal(f.ring.frustumCulled,false);
+  }finally{f.dispose();}
+});
+
+test('disposing the aiming guide detaches it and releases each owned geometry and material',()=>{
+  const f=fixture(),resources=f.guide.root.children.flatMap(child=>[child.geometry,child.material]),counts=new Map(resources.map(resource=>[resource,0]));
+  for(const resource of resources)resource.addEventListener('dispose',()=>counts.set(resource,counts.get(resource)+1));
+  f.guide.update(f.unit,f.preview,true);f.dispose();
+  assert.equal(f.guide.root.parent,null);assert.equal(f.parent.children.length,0);assert.equal(resources.length,4);assert.ok([...counts.values()].every(count=>count===1));
+});

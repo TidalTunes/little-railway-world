@@ -10,6 +10,7 @@ import {createMatchHud} from './match-hud.js';
 import {surfacePoint,surfaceNormal,surfaceDistance} from './world-surface.js';
 import {pickWorldGround} from './world-picking.js';
 import {createMilitaryAim} from './military-aim.js';
+import {createMilitaryTrajectory} from './military-trajectory.js';
 
 const KINDS=['soldier','tank','artillery','helicopter'];
 
@@ -49,6 +50,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
       const result=accept?simulation.acceptCity(ownerId,event.invitation?.id??event.invitationId??event.id):simulation.declineCity(ownerId,event.invitation?.id??event.invitationId??event.id);
       if(result?.ok===false)matchHud.notice('This command slot is no longer available');
     },onView,onCursor,onResume:()=>canvas.focus({preventScroll:true})}):null;
+  const trajectory=createMilitaryTrajectory(parent,world);let overhead=false;
   let lastUnitId=null,rosterTimer=0,eligible=[],lastRole='hybrid';
   function eligibleUnits(){return simulation.units.filter(unit=>unit.hp>0&&(role()==='tps'?simulation.match.allied(ownerId,unit.ownerId):unit.ownerId===ownerId)&&(!simulation.match.controller(unit.id)||simulation.match.controller(unit.id)===ownerId));}
   function possess(id){
@@ -95,9 +97,9 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
     return pickWorldGround(world,raycaster.ray,{flat:mapBlend>.5});
   }
   const pickAim=createMilitaryAim(world),aimNdc=new THREE.Vector2();
-  function aimAt(unit,aimCamera=camera){
+  function aimAt(unit,aimCamera=camera,cursor=null){
     if(!aimCamera)return null;
-    raycaster.setFromCamera(aimNdc,aimCamera);parent.updateWorldMatrix(true,false);
+    aimNdc.set(cursor?.x??0,cursor?.y??0);raycaster.setFromCamera(aimNdc,aimCamera);parent.updateWorldMatrix(true,false);
     raycaster.ray.applyMatrix4(inverse.copy(parent.matrixWorld).invert());
     const aim=pickAim({ray:raycaster.ray,unit,units:simulation.units,placements:getPlacements(),range:MILITARY_RULES[unit.kind].range});
     Object.assign(canvas.dataset,{aimHit:aim.hit,aimUnit:aim.unitId??'',aimX:aim.point.x.toFixed(3),aimY:aim.point.y.toFixed(3),aimZ:aim.point.z.toFixed(3)});
@@ -122,9 +124,10 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
     control(input,pose){
       if(!matchMode)return;
       const unit=simulation.controlledUnit(ownerId);if(!unit)return;
-      const blocked=!!matchHud.modal,aimYaw=pose.heading,aimPitch=-pose.pitch;
-      simulation.setDirectControl(ownerId,{forward:blocked?0:input.forward,right:blocked?0:input.right,aimYaw,aimPitch,aimAt:aimAt(unit,pose.camera),
-        fire:!blocked&&!settlement.building&&!!input.fire,jump:!blocked&&input.jump,sprint:input.sprint});
+      const blocked=!!matchHud.modal,aimYaw=pose.heading,aimPitch=-pose.pitch;overhead=!!pose.overhead;
+      canvas.dataset.aimMode=overhead?'artillery':pose.aimBlend>.75?'sights':pose.aimBlend>.05?'shoulder':'free';canvas.dataset.aimBlend=pose.aimBlend.toFixed(3);
+      simulation.setDirectControl(ownerId,{forward:blocked?0:input.forward,right:blocked?0:input.right,aimYaw,aimPitch,aimAt:aimAt(unit,pose.camera,overhead?input.cursor:null),aim:!!input.aim,
+        fire:!blocked&&!settlement.building&&!!input.fire,cancelFire:blocked||settlement.building||input.cancelFire,jump:!blocked&&input.jump,sprint:input.sprint});
     },
     get selecting(){return input.selecting;},
     prepare(){const portraits=createMilitaryPortraits(renderer,{team});hud.setPortraits(portraits);matchHud?.setPortraits(portraits);},
@@ -160,17 +163,19 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
         rosterTimer-=dt;if(rosterTimer<=0){rosterTimer=.3;eligible=eligibleUnits();}
         const unit=simulation.controlledUnit(ownerId);
         if(walking&&!unit&&!matchHud.modal)matchHud.togglePicker(true);
-        matchHud.update(dt,{unit:unit??simulation.units.find(u=>u.id===lastUnitId),role:role(),walking,building:settlement.building,players:simulation.match.players,eligible,invitationIds:simulation.match.invitations.map(i=>i.id),capture:simulation.captures.filter(c=>c.progress>0&&!c.pending&&c.playerId===ownerId).map(c=>({...c,name:cities.find(city=>city.id===c.cityId)?.name}))[0]});
+        matchHud.update(dt,{unit:unit??simulation.units.find(u=>u.id===lastUnitId),role:role(),walking,overhead,building:settlement.building,players:simulation.match.players,eligible,invitationIds:simulation.match.invitations.map(i=>i.id),capture:simulation.captures.filter(c=>c.progress>0&&!c.pending&&c.playerId===ownerId).map(c=>({...c,name:cities.find(city=>city.id===c.cityId)?.name}))[0]});
         document.body.dataset.playerRole=role();document.body.dataset.controlKind=unit?.kind??'soldier';document.body.dataset.match='true';
         Object.assign(canvas.dataset,{playerRole:role(),matchTeams:String(world.gameplay.match.teams.length),matchPlayers:String(simulation.match.players.length),controlledUnit:unit?.id??'',controlledKind:unit?.kind??''});
       }
       if(options.renderReady!==false)art.update(dt,{simulation,events,...options,selectedIds,ownerId,reducedMotion:reducedMotion?.matches});
+      const aimingUnit=simulation.controlledUnit(ownerId),showTrajectory=walking&&!transitioning&&!matchHud?.modal&&aimingUnit?.kind==='artillery';
+      trajectory.update(aimingUnit,showTrajectory?simulation.aimPreview?.(ownerId):null,showTrajectory);
       audio.update(dt,{events,units:simulation.units,...options,world,root:parent,paused:dt<=0||options.renderReady===false});
       let shieldedCount=0;for(const unit of own)if(selectedIds.has(unit.id)&&unit.shielded)shieldedCount++;
       const stock=settlement.game.resourcesAt();hud.update({resources:stock.resources,food:stock.food,counts,training,controlledKind:simulation.controlledUnit(ownerId)?.kind,visible:role()!=='tps',available:!transitioning,disabledReason:'Changing view',walking,selectedCount:selectedIds.size,
         shieldedCount,feedback:simulation.elapsed<feedbackUntil?feedback:''});
       const stats=simulation.stats;Object.assign(canvas.dataset,{militaryUnits:String(simulation.units.length),militaryOwned:String(own.length),militarySelected:String(selectedIds.size),militaryShots:String(stats.shots),militaryKills:String(stats.kills)});
     },
-    dispose(){if(disposed)return;disposed=true;document.removeEventListener('keydown',keyDown,true);input.dispose();audio.dispose();hud.dispose();matchHud?.dispose();art.dispose();simulation.dispose();selectedIds.clear();delete document.body.dataset.playerRole;delete document.body.dataset.controlKind;delete document.body.dataset.match;delete document.body.dataset.training;},
+    dispose(){if(disposed)return;disposed=true;document.removeEventListener('keydown',keyDown,true);input.dispose();audio.dispose();hud.dispose();matchHud?.dispose();trajectory.dispose();art.dispose();simulation.dispose();selectedIds.clear();delete document.body.dataset.playerRole;delete document.body.dataset.controlKind;delete document.body.dataset.match;delete document.body.dataset.training;},
   };
 }

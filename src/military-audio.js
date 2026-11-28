@@ -1,10 +1,10 @@
 import {Vector3} from 'three';
 import {surfaceDistance,surfacePoint} from './world-surface.js';
 
-export const MILITARY_AUDIO_RULES=Object.freeze({sampleRate:24000,variants:3,maxVoices:16,maxStartsPerFrame:6,maxEventsPerFrame:128,masterGain:.34,rotorInterval:.5,maxRotors:2});
-export const MILITARY_SOUND_DURATIONS=Object.freeze({rifle:.20,cannon:.82,howitzer:1.10,rocket:.43,ricochet:.16,impact:.34,blast:1.18,rotor:.46});
-const GAIN={rifle:.56,cannon:.85,howitzer:.9,rocket:.55,ricochet:.22,impact:.44,blast:.93,rotor:.15};
-const GAP={rifle:.025,cannon:.055,howitzer:.08,rocket:.055,ricochet:.035,impact:.055,blast:.08,rotor:0};
+export const MILITARY_AUDIO_RULES=Object.freeze({sampleRate:24000,variants:3,maxVoices:16,maxMachineguns:4,maxStartsPerFrame:6,maxEventsPerFrame:128,masterGain:.34,rotorInterval:.5,maxRotors:2});
+export const MILITARY_SOUND_DURATIONS=Object.freeze({rifle:.14,machinegun:.085,cannon:.82,howitzer:1.10,rocket:.43,ricochet:.16,impact:.34,blast:1.18,rotor:.46});
+const GAIN={rifle:.50,machinegun:.34,cannon:.85,howitzer:.9,rocket:.55,ricochet:.18,impact:.44,blast:.93,rotor:.15};
+const GAP={rifle:.025,machinegun:.045,cannon:.055,howitzer:.08,rocket:.055,ricochet:.035,impact:.055,blast:.08,rotor:0};
 const TAU=Math.PI*2,clamp=(value,min=0,max=1)=>Math.max(min,Math.min(max,value));
 const finitePoint=point=>Number.isFinite(point?.x)&&Number.isFinite(point?.z);
 const seedHash=value=>{let result=2166136261;for(const c of String(value)){result^=c.charCodeAt(0);result=Math.imul(result,16777619);}return result>>>0;};
@@ -26,8 +26,13 @@ export function synthesizeMilitarySound(kind,{sampleRate=MILITARY_AUDIO_RULES.sa
     const t=i/sampleRate,n=random();low+=(n-low)*lowA;mid+=(n-mid)*midA;high+=(n-high)*highA;
     let signal=0;
     if(kind==='rifle'){
-      for(const delay of [0,.055]){const age=t-delay;if(age<0)continue;signal+=(high-mid*.4)*2.1*decay(age,.019)+fallingTone(age,210*pitch,92*pitch,.018)*.28*decay(age,.028);}
-      signal+=(high-mid)*.18*decay(t-.105,.022);
+      signal=(high-mid*.4)*2.1*decay(t,.019)+fallingTone(t,210*pitch,92*pitch,.018)*.28*decay(t,.028);
+      signal+=(high-mid)*.12*decay(t-.045,.018);
+    }else if(kind==='machinegun'){
+      // One short mechanical crack per real round. Dense volleys reuse this
+      // cached clip rather than stacking rocket tails or synthetic bursts.
+      signal=(high-mid*.65)*1.8*decay(t,.009)+fallingTone(t,270*pitch,128*pitch,.012)*.24*decay(t,.018);
+      signal+=(mid-low)*.20*decay(t-.018,.012);
     }else if(kind==='cannon'){
       signal=(high-mid*.3)*1.25*decay(t,.035)+(low*4+mid*.9)*decay(t,.24)+fallingTone(t,93*pitch,34*pitch,.035)*.40*decay(t,.16);
       signal+=(high-mid)*.16*decay(t-.14,.045);
@@ -81,7 +86,7 @@ export function createMilitaryAudio({canvas,parent=canvas?.parentElement,control
   const supported=!!contextFactory||typeof AudioContextType==='function';
   const makeContext=contextFactory??(()=>new AudioContextType({latencyHint:'interactive'}));
   let context=null,compressor=null,master=null,disposed=false,unlocked=false,paused=false,resuming=false,suspending=false;
-  let clock=0,nextRotor=0,rotorVoices=0,warmHandle=null,warmIndex=0;
+  let clock=0,nextRotor=0,rotorVoices=0,machinegunVoices=0,warmHandle=null,warmIndex=0;
   const voices=new Set(),buffers=new Map(),lastKind=new Map(),listeners=[],candidates=[];
   const warmJobs=Array.from({length:MILITARY_AUDIO_RULES.variants},(_,variant)=>Object.keys(MILITARY_SOUND_DURATIONS).map(kind=>({kind,variant}))).flat();
   const nativeIdle=typeof window.requestIdleCallback==='function';
@@ -99,8 +104,8 @@ export function createMilitaryAudio({canvas,parent=canvas?.parentElement,control
     for(const name of ['pointerdown','pointerup','dblclick','contextmenu'])listen(toggle,name,event=>event.stopPropagation());
   }
   function updateControl(){if(!toggle)return;toggle.dataset.muted=String(muted);toggle.disabled=!supported;toggle.setAttribute('aria-pressed',String(muted));toggle.setAttribute('aria-keyshortcuts','M');const label=!supported?'Combat audio unavailable':muted?'Unmute combat sounds':'Mute combat sounds';toggle.setAttribute('aria-label',label);toggle.title=supported?`${label} · M`:label;}
-  function finish(voice){if(!voices.delete(voice))return;if(voice.kind==='rotor')rotorVoices--;voice.source.onended=null;voice.source.disconnect();voice.gain.disconnect();voice.pan?.disconnect();}
-  function stopAll(){for(const voice of [...voices]){try{voice.source.stop();}catch{}finish(voice);}rotorVoices=0;nextRotor=clock+MILITARY_AUDIO_RULES.rotorInterval;}
+  function finish(voice){if(!voices.delete(voice))return;if(voice.kind==='rotor')rotorVoices--;if(voice.kind==='machinegun')machinegunVoices--;voice.source.onended=null;voice.source.disconnect();voice.gain.disconnect();voice.pan?.disconnect();}
+  function stopAll(){for(const voice of [...voices]){try{voice.source.stop();}catch{}finish(voice);}rotorVoices=machinegunVoices=0;nextRotor=clock+MILITARY_AUDIO_RULES.rotorInterval;}
   function wanted(){return !disposed&&unlocked&&!muted&&!paused&&!document?.hidden;}
   function cancelWarmup(){if(warmHandle!==null)cancelIdle(warmHandle);warmHandle=null;}
   function warmup(){
@@ -136,16 +141,16 @@ export function createMilitaryAudio({canvas,parent=canvas?.parentElement,control
   function play(kind,position,key,options){
     const place=militaryAudioPlacement(position,options);if(!place||place.gain<.015){totals.culled++;return false;}
     const now=context.currentTime,last=lastKind.get(kind)??-Infinity;
-    if(voices.size>=MILITARY_AUDIO_RULES.maxVoices||now-last<GAP[kind]||kind==='rotor'&&rotorVoices>=MILITARY_AUDIO_RULES.maxRotors){totals.dropped++;return false;}
+    if(voices.size>=MILITARY_AUDIO_RULES.maxVoices||now-last<GAP[kind]||kind==='rotor'&&rotorVoices>=MILITARY_AUDIO_RULES.maxRotors||kind==='machinegun'&&machinegunVoices>=MILITARY_AUDIO_RULES.maxMachineguns){totals.dropped++;return false;}
     const source=context.createBufferSource(),gain=context.createGain(),pan=context.createStereoPanner?.()??null;
     source.buffer=bufferFor(kind,seedHash(key)%MILITARY_AUDIO_RULES.variants);source.playbackRate.value=.975+(seedHash(`${key}:rate`)%51)/1000;
     gain.gain.value=GAIN[kind]*place.gain;if(pan){pan.pan.value=place.pan;source.connect(gain);gain.connect(pan);pan.connect(compressor);}else{source.connect(gain);gain.connect(compressor);}
-    const voice={source,gain,pan,kind,until:now+source.buffer.duration/source.playbackRate.value+.05};voices.add(voice);if(kind==='rotor')rotorVoices++;
+    const voice={source,gain,pan,kind,until:now+source.buffer.duration/source.playbackRate.value+.05};voices.add(voice);if(kind==='rotor')rotorVoices++;if(kind==='machinegun')machinegunVoices++;
     source.onended=()=>finish(voice);source.start(now);lastKind.set(kind,now);totals.played++;totals.peakVoices=Math.max(totals.peakVoices,voices.size);return true;
   }
   function eventSound(event){
-    if(event.type==='shot')return{kind:{soldier:'rifle',tank:'cannon',artillery:'howitzer',helicopter:'rocket'}[event.kind],position:event.from,priority:event.kind==='soldier'?1:3};
-    if(event.type==='impact')return{kind:event.kind==='soldier'?'ricochet':'impact',position:event.position,priority:2};
+    if(event.type==='shot')return{kind:{soldier:'rifle',tank:'cannon',artillery:'howitzer',helicopter:'machinegun'}[event.kind],position:event.from,priority:event.kind==='soldier'||event.kind==='helicopter'?1:3};
+    if(event.type==='impact')return{kind:event.kind==='soldier'||event.kind==='helicopter'?'ricochet':'impact',position:event.position,priority:2};
     if(event.type==='destroyed')return{kind:event.kind==='soldier'?'impact':'blast',position:event.position,priority:4};
     return null;
   }
@@ -178,7 +183,7 @@ export function createMilitaryAudio({canvas,parent=canvas?.parentElement,control
         for(const unit of [nearest,other])if(unit&&starts<MILITARY_AUDIO_RULES.maxStartsPerFrame&&play('rotor',unit,unit.id,{...options,visibleOnly:true}))starts++;
       }
     },
-    get stats(){return{...totals,supported,unlocked,muted,paused,disposed,state:context?.state??'locked',voices:voices.size,buffers:buffers.size,bufferBytes:[...buffers.values()].reduce((sum,buffer)=>sum+buffer.length*4,0),rotorVoices,warming:warmHandle!==null};},
+    get stats(){return{...totals,supported,unlocked,muted,paused,disposed,state:context?.state??'locked',voices:voices.size,buffers:buffers.size,bufferBytes:[...buffers.values()].reduce((sum,buffer)=>sum+buffer.length*4,0),rotorVoices,machinegunVoices,warming:warmHandle!==null};},
     dispose(){if(disposed)return;disposed=true;listeners.forEach(remove=>remove());cancelWarmup();stopAll();buffers.clear();lastKind.clear();candidates.length=0;compressor?.disconnect();master?.disconnect();if(context&&context.state!=='closed')Promise.resolve(context.close()).catch(()=>{});toggle?.remove();style?.remove();},
   };
 }

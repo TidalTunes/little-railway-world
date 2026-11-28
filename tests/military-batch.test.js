@@ -22,15 +22,15 @@ for(const kind of MILITARY_KINDS)for(const low of[false,true]){
   test(`${kind} ${low?'distant':'detailed'} GPU clips are finite, bounded and return to neutral`,t=>{
     const rig=compileMilitaryRig(kind,{low});t.after(()=>rig.dispose());
     const{geometry,texture,frames,bones}=rig,data=texture.image.data,rowSize=bones*16;
-    assert.ok(bones>1&&bones<=16);assert.equal(texture.image.width,bones*4);assert.equal(texture.image.height,frames*3);assert.ok(data.every(Number.isFinite));
+    assert.ok(bones>1&&bones<=16);assert.equal(texture.image.width,bones*4);assert.equal(texture.image.height,frames*4);assert.ok(data.every(Number.isFinite));
     assert.ok(rig.triangles>0&&rig.triangles<3000);assert.equal(geometry.attributes.militaryBone.count,geometry.attributes.position.count);
     for(const attribute of Object.values(geometry.attributes))assert.ok(attribute.array.every(Number.isFinite));
     const row=(clip,frame)=>data.subarray((clip*frames+frame)*rowSize,(clip*frames+frame+1)*rowSize);
-    closeArrays(row(2,0),row(0,0));closeArrays(row(2,frames-1),row(0,frames-1));
-    for(let clip=0;clip<3;clip++)closeArrays(row(clip,0),row(clip,frames-1),2e-6);
-    assert.ok([...row(2,Math.floor(frames*.32))].some((v,i)=>Math.abs(v-row(0,Math.floor(frames*.32))[i])>1e-5),'attack actually changes a rig transform');
+    closeArrays(row(3,0),row(0,0));closeArrays(row(3,frames-1),row(0,frames-1));
+    for(let clip=0;clip<4;clip++)closeArrays(row(clip,0),row(clip,frames-1),2e-6);
+    assert.ok([...row(3,Math.floor(frames*.32))].some((v,i)=>Math.abs(v-row(0,Math.floor(frames*.32))[i])>1e-5),'attack actually changes a rig transform');
     const point=new THREE.Vector3(),matrix=new THREE.Matrix4(),bounds=rig.bounds.clone().expandByScalar(1e-5),position=geometry.attributes.position,bone=geometry.attributes.militaryBone;
-    for(let clip=0;clip<3;clip++)for(const frame of[0,Math.floor(frames/2),frames-1])for(let i=0;i<position.count;i++){
+    for(let clip=0;clip<4;clip++)for(const frame of[0,Math.floor(frames/2),frames-1])for(let i=0;i<position.count;i++){
       matrix.fromArray(data,((clip*frames+frame)*bones+bone.getX(i))*16);point.fromBufferAttribute(position,i).applyMatrix4(matrix);
       assert.ok(bounds.containsPoint(point),'bounds include articulated vertices, including rotors and recoil');
     }
@@ -53,7 +53,7 @@ test('one thousand animated units use at most eight draws and only advance share
     for(const{name,attribute,array,version}of record.attributes){assert.equal(record.mesh.geometry.attributes[name],attribute);assert.equal(attribute.array,array);assert.equal(attribute.version,version);}
   }
   const active=meshAt(batch),attackAttribute=active.geometry.attributes.militaryState,version=attackAttribute.version,poses=batch.stats.poseWrites;
-  const shot=batch.attack(0);assert.equal(shot.projectile,'tracer');assert.equal(shot.fireDelay,MILITARY_ART.soldier.attackDuration*.18);assert.equal(attackAttribute.version,version+1);assert.equal(attackAttribute.getZ(0),2);assert.equal(batch.stats.poseWrites,poses);
+  const shot=batch.attack(0);assert.equal(shot.projectile,'tracer');assert.equal(shot.fireDelay,0);assert.equal(attackAttribute.version,version+1);assert.ok(Math.abs(attackAttribute.getZ(0)-(2-MILITARY_ART.soldier.attackDuration*.18))<1e-6);assert.equal(batch.stats.poseWrites,poses);
   batch.update(2.1,{camera,viewportHeight:720,forceDetail:true});assert.equal(batch.stats.poseWrites,poses);assert.equal(batch.stats.uploads,before.uploads+1);
 });
 
@@ -94,7 +94,7 @@ test('distance LOD and frustum culling preserve commands and can force nearby ge
   const{batch}=fixture(t),camera=new THREE.PerspectiveCamera(60,1,.1,2000);camera.position.set(0,15,130);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
   batch.setUnits([unit('visible'),unit('outside','tank',{x:1000}),unit('behind','helicopter',{z:200}),unit('tiny','soldier',{z:-1200}),unit('beyond','tank',{z:-4000})]);
   batch.update(0,{camera});assert.equal(batch.stats.visible,1);assert.equal(batch.stats.far,1);assert.equal(batch.stats.near,0);assert.equal(meshAt(batch,'soldier',true).count,1);
-  batch.attack('behind');assert.equal(batch.setPose('behind',{z:0,x:3}),true);batch.update(.01,{camera});assert.equal(batch.stats.visible,2);assert.equal(meshAt(batch,'helicopter',true).geometry.attributes.militaryState.getZ(0),0);
+  batch.attack('behind');assert.equal(batch.setPose('behind',{z:0,x:3}),true);batch.update(.01,{camera});assert.equal(batch.stats.visible,2);assert.ok(Math.abs(meshAt(batch,'helicopter',true).geometry.attributes.militaryState.getZ(0)+MILITARY_ART.helicopter.attackDuration*.18)<1e-6);
   const farTriangles=batch.stats.triangles;batch.update(.2,{camera,forceDetail:true});assert.equal(batch.stats.near,2);assert.equal(batch.stats.far,0);assert.ok(batch.stats.triangles>farTriangles*2,'far silhouettes reduce vertex work materially');
   camera.position.set(0,1,4);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);batch.update(.4,{camera});assert.ok(batch.stats.near>0);assert.equal(meshAt(batch).count,1);
   camera.lookAt(0,1,20);camera.updateMatrixWorld(true);batch.update(.6,{camera});assert.equal(meshAt(batch).count,0);
@@ -144,7 +144,7 @@ test('purchasing another unit does not restart existing attack clips',t=>{
   const{batch}=fixture(t);batch.setUnits([unit('a')]);batch.update(4);batch.attack('a');
   batch.setUnits([unit('a'),unit('b')]);batch.update(4.1);
   const state=meshAt(batch).geometry.attributes.militaryState;
-  assert.equal(state.getZ(0),4);assert.equal(state.getZ(1),-100);
+  assert.ok(Math.abs(state.getZ(0)-(4-MILITARY_ART.soldier.attackDuration*.18))<1e-6);assert.equal(state.getZ(1),-100);
 });
 
 test('independent aim matches visible muzzle geometry in both LODs and the shadow shader',t=>{
@@ -166,9 +166,9 @@ test('independent aim matches visible muzzle geometry in both LODs and the shado
       assert.equal(articulation(shader.vertexShader),articulation(depth.vertexShader),'shadows use the identical turret and body transforms');
       assert.match(shader.vertexShader,/transformed=militaryArticulate/);assert.match(depth.vertexShader,/transformed=militaryArticulate/);
       const masks=mesh.geometry.attributes.militaryJoints;
-      assert.ok(Array.from({length:masks.count},(_,i)=>masks.getX(i)).some(v=>v===1));
+      assert.equal(Array.from({length:masks.count},(_,i)=>masks.getX(i)).some(v=>v===1),record.kind!=='helicopter');
       assert.ok(Array.from({length:masks.count},(_,i)=>masks.getX(i)).some(v=>v===0),'the hull stays outside the turret joint');
-      if(record.kind==='helicopter')assert.ok(Array.from({length:masks.count},(_,i)=>masks.getZ(i)).some(v=>Math.abs(v-1.64)<1e-6),'right pod pivots independently on its own mount');
+      if(record.kind==='helicopter')assert.ok(Array.from(masks.array).every(v=>v===0),'fixed guns have no independent weapon joint in either LOD');
     }
   }
   for(const record of records)batch.setPose(record.id,{aimYaw:-.6,elevation:.6});batch.update(.1);
@@ -181,5 +181,37 @@ test('distant muzzle anchors and neutral clip baking agree with detailed weapons
     assert.ok(a.muzzle.distanceTo(b.muzzle)<1e-8,`${kind} changing LOD does not move the firing point`);
     const art=createMilitaryAsset(new THREE.Group(),{kind});t.after(()=>art.dispose());art.pose({elevation:0,attack:.18});art.root.updateMatrixWorld(true);
     assert.ok(a.muzzle.distanceTo(art.muzzle.getWorldPosition(new THREE.Vector3()))<1e-8,'rest elevation is applied once by the instance shader');
+  }
+});
+
+
+test('sprint has a separate articulated clip and firing preserves the locomotion pose',t=>{
+  const{batch}=fixture(t),rig=compileMilitaryRig('soldier');t.after(()=>rig.dispose());
+  const stride=rig.bones*16,frame=Math.floor(rig.frames*.15),data=rig.texture.image.data;
+  const sample=clip=>data.subarray((clip*rig.frames+frame)*stride,(clip*rig.frames+frame+1)*stride);
+  const walk=sample(1),sprint=sample(2),idle=sample(0),attack=sample(3);
+  assert.ok(sprint.some((v,i)=>Math.abs(v-walk[i])>.2),'the sprint bends the rig differently at the same gait phase');
+  assert.ok(walk.some((v,i)=>Math.abs(v-idle[i])>.05&&Math.abs(attack[i]-idle[i])<1e-7),'locomotion joints stay outside the recoil delta');
+  batch.setUnits([unit('s','soldier',{sprinting:false})]);batch.update(0);
+  const mesh=meshAt(batch),state=mesh.geometry.attributes.militaryState;assert.equal(state.getX(0),1);
+  batch.setPose('s',{sprinting:true});batch.update(.01);assert.equal(state.getX(0),2);
+  batch.attack('s');batch.update(.02);assert.equal(state.getX(0),2,'firing does not replace the sprint state');
+  const shader=shaderFor(mesh.material),depth=shaderFor(mesh.customDepthMaterial,true);
+  for(const source of[shader.vertexShader,depth.vertexShader]){
+    assert.match(source,/pose\+=militarySample\(3\.0,attackFrame\)-militarySample\(0\.0,attackFrame\)/);
+    assert.match(source,/militaryState\.x>1\.5\?2\.0/);
+  }
+});
+
+test('alternating fixed helicopter barrels agree with visible muzzle anchors under body pitch and roll',t=>{
+  const{batch}=fixture(t),record=unit('h','helicopter',{moving:0,y:5,pitch:.72,roll:-.23,heading:1.2});
+  const art=createMilitaryAsset(new THREE.Group(),{kind:'helicopter'});t.after(()=>art.dispose());
+  art.root.position.copy(record);art.root.rotation.y=record.heading;art.pose({pitch:record.pitch,roll:record.roll});art.root.updateMatrixWorld(true);
+  batch.setUnits([record]);batch.update(0);
+  for(let shotSequence=0;shotSequence<2;shotSequence++){
+    batch.setPose('h',{shotSequence});batch.update(.1+shotSequence*.1);
+    const muzzle=art.muzzles[shotSequence];
+    assert.ok(batch.muzzleAt('h').distanceTo(muzzle.getWorldPosition(new THREE.Vector3()))<1e-8);
+    assert.ok(batch.forwardAt('h').distanceTo(new THREE.Vector3(0,0,1).transformDirection(muzzle.matrixWorld))<1e-8);
   }
 });

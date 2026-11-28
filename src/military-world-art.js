@@ -116,13 +116,13 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
       const unit=pose.source;surfaceDisplacement(world,pose,unit,displacement);
       const dx=displacement.x,dy=unit.y-pose.y,dz=displacement.z,turn=angleDelta(unit.heading??0,pose.heading??0);
       const aim=angleDelta(unit.aimYaw??0,pose.aimYaw),elevation=(unit.elevation??MILITARY_WEAPONS[unit.kind].restElevation)-pose.elevation,pitch=(unit.pitch??0)-pose.pitch,roll=(unit.roll??0)-pose.roll;
-      const moved=dx*dx+dy*dy+dz*dz>1e-10||Math.abs(turn)>1e-5||Math.abs(aim)>1e-5||Math.abs(elevation)>1e-5||Math.abs(pitch)>1e-5||Math.abs(roll)>1e-5||pose.moving!==unit.moving;
+      const moved=dx*dx+dy*dy+dz*dz>1e-10||Math.abs(turn)>1e-5||Math.abs(aim)>1e-5||Math.abs(elevation)>1e-5||Math.abs(pitch)>1e-5||Math.abs(roll)>1e-5||pose.moving!==unit.moving||pose.sprinting!==unit.sprinting||pose.shotSequence!==unit.shotSequence;
       if(moved&&(dt>0||dx*dx+dy*dy+dz*dz>16)){
         const snap=dx*dx+dy*dy+dz*dz>16,blend=snap?1:alpha;
         // Surface conversion uses `elevation` for chart altitude internally.
         // Never use the rig pose as its output: that would erase barrel pitch.
         surfaceOffset(world,pose.x,pose.z,dx*blend,dz*blend,offsetPosition);pose.x=offsetPosition.x;pose.z=offsetPosition.z;
-        pose.y+=dy*blend;pose.heading=(pose.heading??0)+turn*blend;pose.moving=unit.moving;
+        pose.y+=dy*blend;pose.heading=(pose.heading??0)+turn*blend;pose.moving=unit.moving;pose.sprinting=unit.sprinting;pose.shotSequence=unit.shotSequence;
         pose.aimYaw+=aim*blend;pose.elevation+=elevation*blend;pose.pitch+=pitch*blend;pose.roll+=roll*blend;
         // Settle exactly rather than indefinitely uploading imperceptible tails.
         if(Math.abs(unit.x-pose.x)<1e-5)pose.x=unit.x;if(Math.abs(unit.y-pose.y)<1e-5)pose.y=unit.y;if(Math.abs(unit.z-pose.z)<1e-5)pose.z=unit.z;
@@ -185,6 +185,10 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
     // shot tangent that frame. Correct only its local aim for the smoothed body.
     for(const event of events)if(event.type==='shot'&&finitePoint(event.forward)){
       const pose=poses.get(event.unitId);if(!pose)continue;
+      if(MILITARY_WEAPONS[pose.kind].fixed){
+        // A fixed gun follows the aircraft, never an invisible turret.
+        pose.heading=pose.source.heading;pose.pitch=pose.source.pitch??0;pose.roll=pose.source.roll??0;pose.aimYaw=pose.elevation=0;pose.shotSequence=event.shotSequence??pose.source.shotSequence;batch.setPose(event.unitId,pose);continue;
+      }
       const direction=getMilitaryLocalDirection(pose,event.forward);
       pose.aimYaw=Math.atan2(direction.x,direction.z);pose.elevation=Math.atan2(direction.y,Math.hypot(direction.x,direction.z));
       batch.setPose(event.unitId,{aimYaw:pose.aimYaw,elevation:pose.elevation});
@@ -226,7 +230,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
         if(world.surface){surfaceNormal(world,unit.x,unit.z,surfaceUp).transformDirection(layerRoot.matrixWorld);if(surfaceUp.dot(view.copy(camera.position).sub(position))<=0)continue;}
         if(projected.z< -1||projected.z>1||Math.abs(projected.x)>1.12||Math.abs(projected.y)>1.12)continue;
         const pixel=pixelSize(camera,position,viewportHeight);drawn++;
-        if(mapBlend<.999&&(walkingWeight<.5||camera.position.distanceToSquared(position)<55*55))overlayUnit(detailOverlay,unit,pixel,camera,false,selected.has(unit.id),walkingWeight);
+        if(mapBlend<.999&&(walkingWeight<.5||camera.position.distanceToSquared(position)<150*150))overlayUnit(detailOverlay,unit,pixel,camera,false,selected.has(unit.id),walkingWeight);
         if(mapBlend>.001){
           overlayUnit(mapOverlay,unit,pixel,camera,true,selected.has(unit.id),walkingWeight);
           const pair=mapMarkers.get(unit.kind),radius=pixel*(unit.kind==='soldier'?4.3:6);position.set(unit.x,.8,unit.z);quaternion.setFromAxisAngle(UP,unit.heading??0);

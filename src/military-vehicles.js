@@ -128,8 +128,8 @@ export function createTankArt(parent,{palette}={}){
   function pose({time=0,moving=0,attack=0,aimYaw=0,elevation=0}={}){
     if(b.disposed)return;
     const motion=clamp(moving,0,1),phase=cyclePhase(time),recoil=recoilAt(attack);
-    hull.position.y=Math.sin(phase*2)*.006*motion;hull.position.z=-.025*recoil;
-    hull.rotation.x=.015*recoil;turret.rotation.y=finite(aimYaw);pitch.rotation.x=-clamp(elevation,-.22,.65);barrel.position.z=-.15*recoil;
+    hull.position.y=Math.sin(phase*2)*.006*motion;hull.position.z=-.045*recoil;
+    hull.rotation.x=-.026*recoil;turret.rotation.y=finite(aimYaw);pitch.rotation.x=-clamp(elevation,-.22,.65);barrel.position.z=-.21*recoil;
     for(const wheel of wheels)wheel.rotation.x=motion>0?phase*2:0;
   }
   pose();return{root,muzzle,pose,dispose:b.dispose};
@@ -183,8 +183,8 @@ export function createArtilleryArt(parent,{palette}={}){
   function pose({time=0,moving=0,attack=0,aimYaw=0,elevation=.55}={}){
     if(b.disposed)return;
     const recoil=recoilAt(attack),phase=cyclePhase(time),motion=clamp(moving,0,1);
-    carriage.position.z=-.065*recoil;carriage.scale.y=1-.018*recoil;
-    aim.rotation.y=finite(aimYaw);pitch.rotation.x=-clamp(elevation,-.08,1.3);barrel.position.z=-.20*recoil;
+    carriage.position.z=-.085*recoil;carriage.scale.y=1-.025*recoil;
+    aim.rotation.y=finite(aimYaw);pitch.rotation.x=-clamp(elevation,-.08,1.3);barrel.position.z=-.27*recoil;
     for(const wheel of wheels)wheel.rotation.x=motion>0?phase:0;
   }
   pose();return{root,muzzle,pose,dispose:b.dispose};

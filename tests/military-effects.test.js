@@ -17,8 +17,8 @@ function renderState(root){
 function positionAt(mesh,index=0){const matrix=new Matrix4();mesh.getMatrixAt(index,matrix);return new Vector3().setFromMatrixPosition(matrix);}
 const near=(a,b,tolerance=1e-5)=>assert.ok(Math.abs(a-b)<tolerance,`${a} differs from ${b}`);
 
-test('projectiles have fixed travel times, reach the requested endpoint once, and leave only cosmetic records',()=>{
-  const durations={tracer:.3,shell:.7,arc:1.4,rocket:.8};
+test('projectiles honor their travel times, reach the requested endpoint once, and leave only cosmetic records',()=>{
+  const durations={tracer:Math.hypot(to.x-from.x,to.y-from.y,to.z-from.z)/180,shell:.7,arc:1.4,rocket:.8};
   for(const [kind,duration]of Object.entries(durations)){
     const f=fixture();
     try{
@@ -82,7 +82,7 @@ test('all pools stay bounded during thousands of requests and recycle oldest sho
     f.effects.update(0);assert.ok(f.effects.stats.drawCalls<=6);
     assert.deepEqual(f.root.children,meshes);assert.deepEqual(f.root.children.map(mesh=>mesh.geometry),geometries);assert.deepEqual(f.root.children.map(mesh=>mesh.material),materials);
     for(const mesh of meshes)assert.ok(mesh.count<=mesh.instanceMatrix.count);
-    f.effects.update(.3);assert.equal(f.effects.stats.impacts,3,'only the three retained projectiles arrive');
+    f.effects.update(.5);assert.equal(f.effects.stats.impacts,3,'only the three retained projectiles arrive');
     near(f.effects.stats.lastImpact.x,199.9);
     f.effects.update(1000);assert.equal(f.effects.stats.active,0);assert.equal(f.effects.stats.impacts,3);
   }finally{f.dispose();}
@@ -225,6 +225,25 @@ test('bright shots and explosions share four unshadowed lights that clear, cull 
     f.effects.clear();assert.equal(f.effects.stats.activeLights,0);assert.deepEqual(f.parent.children.filter(node=>node.isPointLight),lights);
   }finally{f.dispose();}
   assert.equal(f.parent.children.length,0);
+});
+
+test('rapid bullets have thin tracers and no glow spheres, point lights or explosive impact flashes',()=>{
+  const f=fixture({maxLights:4});
+  try{
+    const shot=f.effects.fire({kind:'tracer',from:{x:0,y:1,z:0},to:{x:0,y:0,z:45},surface:'grass'});
+    near(shot.duration,Math.hypot(45,1)/180,1e-12);
+    f.effects.update(.02,{focus:{x:0,z:0}});
+    const flashes=f.root.getObjectByName('military-flashes'),matrix=new Matrix4(),size=new Vector3();
+    flashes.getMatrixAt(0,matrix);size.setFromMatrixScale(matrix);
+    assert.ok(size.x<.02&&size.y<.02&&size.z<.5,'rounds remain a slender streak at ground scale');
+    assert.equal(f.root.getObjectByName('military-glows').count,0);assert.equal(f.effects.stats.activeLights,0);
+    f.effects.update(shot.duration-.02,{focus:{x:0,z:45}});
+    assert.equal(f.effects.stats.impacts,1);assert.equal(flashes.count,0,'grass impacts create dust instead of a fireball');
+    assert.equal(f.root.getObjectByName('military-particles').count,3);assert.equal(f.effects.stats.activeLights,0);
+    f.effects.clear();f.effects.fire({kind:'tracer',from,to,surface:'stone',duration:.09});f.effects.update(.09,{focus:to});
+    assert.equal(f.root.getObjectByName('military-glows').count,0);assert.equal(f.effects.stats.activeLights,0,'stone sparks do not occupy the heavy impact light pool');
+    assert.equal(f.effects.stats.lastImpact.time,shot.duration+.09,'authoritative shot timing still wins over the visual default');
+  }finally{f.dispose();}
 });
 
 test('impact marks sit on terrain and airborne explosions leave no floating decal',()=>{

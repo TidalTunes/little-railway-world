@@ -70,12 +70,12 @@ test('fixed-step combat gives identical outcomes at different render frame rates
 
 test('bot armies stage, use mixed units, and retain a resource reserve',()=>{
   const f=fixture({botOwners:['coral']});advance(f.simulation,44);assert.ok(f.simulation.units.length>=4);assert.ok(f.simulation.units.every(u=>u.order===null));assert.ok(new Set(f.simulation.units.map(u=>u.kind)).size>=3);
-  advance(f.simulation,25);assert.ok(f.accounts.get('coral').logs>=45);assert.ok(f.simulation.units.some(u=>u.order?.type==='move'));
+  advance(f.simulation,25);assert.ok(f.accounts.get('coral').logs>=45);assert.ok(f.simulation.stats.navigation.searches>0,'staged armies received and followed movement orders');
 });
 
 test('target broad phase avoids all-pairs scans and bounded events are disposed cleanly',()=>{
-  const cities=Array.from({length:4},(_,i)=>({id:`city${i}`,ownerId:['teal','coral','blue','ochre'][i],x:-140+i*90,z:0,radius:20}));
-  const f=fixture({cities,resources:200,food:200});for(const city of cities)for(let i=0;i<60;i++)assert.equal(f.simulation.buy(city.ownerId,'soldier').ok,true);
+  const cities=Array.from({length:4},(_,i)=>({id:`city${i}`,ownerId:['teal','coral','blue','ochre'][i],x:-300+i*200,z:0,radius:20}));
+  const f=fixture({cities,resources:200,food:200,surfaceAt:()=>({type:'ground',height:0})});for(const city of cities)for(let i=0;i<60;i++)assert.equal(f.simulation.buy(city.ownerId,'soldier').ok,true);
   advance(f.simulation,2);assert.equal(f.simulation.units.length,240);assert.ok(f.simulation.stats.targetChecks<240*240*3);
   const revision=f.simulation.membershipRevision;f.simulation.update(20);assert.ok(f.simulation.stats.droppedTime>=19.5);assert.equal(f.simulation.membershipRevision,revision);
   f.simulation.dispose();f.simulation.dispose();assert.equal(f.simulation.units.length,0);assert.equal(f.simulation.stats.events,0);assert.equal(f.simulation.buy('teal','soldier').code,'disposed');
@@ -123,7 +123,7 @@ test('ocean move commands reject ground-only selections but retain valid aircraf
 
 
 test('units fire at nearby enemies while pursuing a farther attack target',()=>{
-  const f=fixture(),unit=pose(f.simulation.buy('teal','soldier').unit,0,0),near=pose(f.simulation.buy('coral','soldier').unit,4,0),far=pose(f.simulation.buy('coral','soldier').unit,50,0);
+  const f=fixture(),unit=pose(f.simulation.buy('teal','soldier').unit,0,0),near=pose(f.simulation.buy('coral','soldier').unit,4,0),far=pose(f.simulation.buy('coral','soldier').unit,100,0);
   near.nextShotAt=far.nextShotAt=999;f.simulation.command('teal',[unit.id],{type:'attack',targetId:far.id});advance(f.simulation,.5);
   assert.ok(f.simulation.drainEvents().some(event=>event.type==='shot'&&event.unitId===unit.id&&Math.abs(event.to.x-near.x)<6));assert.equal(unit.order.targetId,far.id);
 });
@@ -194,7 +194,7 @@ test('shots launch from their canonical muzzle along the barrel and artillery ta
     const f=fixture(),unit=pose(f.simulation.buy('teal',kind).unit,0,0,kind==='helicopter'?5:0),target=pose(f.simulation.buy('coral','tank').unit,0,kind==='soldier'?7:11);
     unit.heading=0;target.nextShotAt=999;let shot=null;
     for(let i=0;i<120&&!shot;i++){f.simulation.update(.05);shot=f.simulation.drainEvents().find(e=>e.type==='shot'&&e.unitId===unit.id);}
-    assert.ok(shot,kind);const muzzle=getMilitaryMuzzle(unit),forward=getMilitaryForward(unit);
+    assert.ok(shot,kind);const firedPose={...unit,shotSequence:unit.shotSequence-1},muzzle=getMilitaryMuzzle(firedPose),forward=getMilitaryForward(firedPose);
     assert.ok(Math.hypot(shot.from.x-muzzle.x,shot.from.y-muzzle.y,shot.from.z-muzzle.z)<1e-8);
     const launch={x:shot.to.x-shot.from.x,y:shot.to.y-shot.from.y+4*shot.arcHeight,z:shot.to.z-shot.from.z},length=Math.hypot(launch.x,launch.y,launch.z);
     assert.ok((launch.x*forward.x+launch.y*forward.y+launch.z*forward.z)/length>.999999,'trajectory initially follows visible barrel');
@@ -213,10 +213,10 @@ test('a moving target must be reacquired before a gun fires again',()=>{
 
 test('helicopters lean into forward motion and turns while retaining fixed altitude',()=>{
   const f=fixture(),heli=pose(f.simulation.buy('teal','helicopter').unit,0,0,5);heli.heading=0;
-  f.simulation.command('teal',[heli.id],{type:'move',x:0,z:30});advance(f.simulation,2);
+  f.simulation.command('teal',[heli.id],{type:'move',x:0,z:80});advance(f.simulation,2.7);
   assert.ok(heli.pitch>.12);assert.equal(heli.y,5);
   f.simulation.command('teal',[heli.id],{type:'move',x:30,z:heli.z});let banked=false;
-  for(let i=0;i<40;i++){f.simulation.update(.05);banked||=Math.abs(heli.roll)>.03;assert.equal(heli.y,5);assert.ok(Math.abs(heli.roll)<=.22);}
+  for(let i=0;i<40;i++){f.simulation.update(.05);banked||=Math.abs(heli.roll)>.03;assert.equal(heli.y,5);assert.ok(Math.abs(heli.roll)<=.32);}
   assert.ok(banked);f.simulation.command('teal',[heli.id],{type:'stop'});advance(f.simulation,2);assert.ok(Math.abs(heli.pitch)<.001&&Math.abs(heli.roll)<.001);
 });
 

@@ -1,15 +1,15 @@
 /** Cursor look and keyboard input for the fourth camera layer. Capturing action
  * events prevents Space/jump and WASD/walk from also driving strategy controls. */
 export function createWalkingInput(canvas,{isActive,onToggle,onExit,onKey=()=>false,canLook=()=>true,onLockChange=()=>{},combat=()=>false}){
-  const keys=new Set(),listeners=[];
-  let pointer=null,hover=null,lookX=0,lookY=0,pendingJump=false,pendingSwing=false,pendingFire=false;
+  const keys=new Set(),buttons=new Set(),listeners=[];
+  let pointer=null,hover=null,lookX=0,lookY=0,pendingJump=false,pendingSwing=false,pendingFire=false,pendingAim=false,cursor={x:0,y:0};
   let active=!!isActive(),looking=!!canLook(),disposed=false,lockWanted=false,lockPending=false,requestSerial=0;
   const document=canvas.ownerDocument,window=document.defaultView??globalThis.window;
   function listen(target,type,fn,options){target.addEventListener(type,fn,options);listeners.push(()=>target.removeEventListener(type,fn,options));}
   function resetLook(){hover=null;lookX=lookY=0;if(pointer)pointer.lookReady=false;}
   const locked=()=>document.pointerLockElement===canvas;
   function releaseLook(){
-    lockWanted=false;lockPending=false;requestSerial++;resetLook();keys.clear();pendingJump=pendingSwing=pendingFire=false;if(pointer)pointer.click=false;
+    lockWanted=false;lockPending=false;requestSerial++;resetLook();keys.clear();buttons.clear();pendingAim=false;pendingJump=pendingSwing=pendingFire=false;if(pointer)pointer.click=false;
     if(locked())document.exitPointerLock?.();
   }
   // This must be called from a click or keyboard gesture. Browsers that deny
@@ -71,7 +71,7 @@ export function createWalkingInput(canvas,{isActive,onToggle,onExit,onKey=()=>fa
     lockPending=false;resetLook();
     if(locked()){
       if(disposed||!lockWanted||!isActive()||!canLook()){releaseLook();return;}
-    }else{lockWanted=false;keys.clear();pointer=null;pendingJump=pendingSwing=pendingFire=false;}
+    }else{lockWanted=false;keys.clear();buttons.clear();pendingAim=false;pointer=null;pendingJump=pendingSwing=pendingFire=false;}
     onLockChange(locked());
   });
   listen(document,'pointerlockerror',()=>{lockPending=false;lockWanted=false;resetLook();});
@@ -91,23 +91,37 @@ export function createWalkingInput(canvas,{isActive,onToggle,onExit,onKey=()=>fa
     if(locked())return;resetLook();
     if(pointer&&!pointer.touch)pointer.click=false;
   });
+  function combatButton(event,down){
+    if(!syncMode()||!combat()||event.isPrimary===false)return;
+    const button=event.button??0;if(button!==0&&button!==2)return;
+    if(down){if(!buttons.has(button)){if(button===0)pendingFire=true;else pendingAim=true;}buttons.add(button);}
+    else buttons.delete(button);
+  }
+  // Mouse events also report chorded buttons: pointerdown only fires for the
+  // first held button, so ADS + trigger must not share a single pointer slot.
+  listen(canvas,'mousedown',event=>{combatButton(event,true);});
+  listen(window,'mouseup',event=>{combatButton(event,false);});
   listen(canvas,'pointerdown',event=>{
     if(!syncMode())return;
-    consume(event);canvas.focus?.({preventScroll:true});
+    // Preventing mouse pointerdown suppresses compatibility mouse events,
+    // including the second button of an ADS + trigger chord.
+    if(combat()&&!touchPointer(event))event.stopImmediatePropagation();else consume(event);
+    canvas.focus?.({preventScroll:true});
+    combatButton(event,true);
     if(pointer||!finitePoint(event))return;
-    if(combat()&&(event.button??0)===0&&event.isPrimary!==false)pendingFire=true;
     pointer={id:event.pointerId,button:event.button??0,x:event.clientX,y:event.clientY,startX:event.clientX,startY:event.clientY,
       touch:touchPointer(event),lookReady:looking,click:(event.button??0)===0&&event.isPrimary!==false};
     // Mouse hover must be allowed to leave the canvas for HUD controls. Only
     // touch/pen need capture to finish their drag gesture outside the surface.
     if(pointer.touch)canvas.setPointerCapture?.(event.pointerId);
-    else if(looking){hover={id:event.pointerId,x:event.clientX,y:event.clientY};if((event.button??0)===0&&event.isPrimary!==false)requestLook();}
+    else if(looking){hover={id:event.pointerId,x:event.clientX,y:event.clientY};if(((event.button??0)===0||combat()&&event.button===2)&&event.isPrimary!==false)requestLook();}
   },true);
   function trackDrag(event){
     if((event.clientX-pointer.startX)**2+(event.clientY-pointer.startY)**2>25)pointer.click=false;
   }
   listen(canvas,'pointermove',event=>{
     if(!syncMode()||locked())return;
+    if(combat()&&finitePoint(event)&&canvas.getBoundingClientRect){const r=canvas.getBoundingClientRect();cursor={x:Math.max(-1,Math.min(1,(event.clientX-r.left)/r.width*2-1)),y:Math.max(-1,Math.min(1,1-(event.clientY-r.top)/r.height*2))};}
     if(!finitePoint(event)){resetLook();return;}
     if(pointer?.id===event.pointerId)trackDrag(event);
     if(!looking){resetLook();return;}
@@ -123,6 +137,7 @@ export function createWalkingInput(canvas,{isActive,onToggle,onExit,onKey=()=>fa
     // Unpressed hover stays observable by placement aiming and other UI logic.
   },true);
   const pointerEnd=event=>{
+    if(event.type==='pointerup')combatButton(event,false);else{buttons.clear();pendingAim=false;}
     if(pointer?.id!==event.pointerId)return;
     if(event.type==='pointerup'){
       trackDrag(event);
@@ -147,9 +162,9 @@ export function createWalkingInput(canvas,{isActive,onToggle,onExit,onKey=()=>fa
     const elapsed=Number.isFinite(dt)?Math.max(0,Math.min(dt,.1)):0,edge=edgeLook(elapsed);
     const value={forward:Number(keys.has('w'))-Number(keys.has('s')),right:Number(keys.has('d'))-Number(keys.has('a')),
       jump:pendingJump||keys.has(' '),sprint:keys.has('shift'),swing:pendingSwing,
-      ...(combat()?{fire:pendingFire||!!pointer&&pointer.button===0}:{}),
+      ...(combat()?{fire:pendingFire||buttons.has(0),aim:buttons.has(2),aimPressed:pendingAim,cursor:{...cursor}}:{}),
       lookX:lookX+edge.x+(Number(keys.has('arrowleft'))-Number(keys.has('arrowright')))*elapsed*1.6,
       lookY:lookY+edge.y+(Number(keys.has('arrowdown'))-Number(keys.has('arrowup')))*elapsed*1.1};
-    lookX=lookY=0;pendingJump=pendingSwing=pendingFire=false;return value;
+    lookX=lookY=0;pendingAim=false;pendingJump=pendingSwing=pendingFire=false;return value;
   },dispose(){if(disposed)return;disposed=true;clear();for(const remove of listeners)remove();}};
 }

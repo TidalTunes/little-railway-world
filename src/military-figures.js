@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {M} from './palette.js';
+import {MILITARY_WEAPONS} from './military-kinematics.js';
 
 const UP=new THREE.Vector3(0,1,0),TAU=Math.PI*2;
 const finite=(value,fallback=0)=>Number.isFinite(value)?value:fallback;
@@ -50,10 +51,12 @@ export function createSoldierArt(parent,{palette}={}){
   const legs=[];
   for(const side of [-1,1]){
     const leg=group(root,side<0?'soldier-right-leg':'soldier-left-leg',side*.056,.27,0);legs.push(leg);
-    block(leg,'soldier-trousers',0,-.105,0,.08,.23,.10,p.dark);
-    block(leg,'soldier-boot',0,-.23,.015,.094,.08,.13,p.rubber);
+    block(leg,'soldier-trousers',0,-.061,0,.08,.128,.10,p.dark);
+    const knee=group(leg,side<0?'soldier-right-knee':'soldier-left-knee',0,-.125,0);leg.userData.knee=knee;
+    block(knee,'soldier-shin',0,-.05,0,.075,.11,.09,p.dark);
+    block(knee,'soldier-boot',0,-.105,.015,.094,.08,.13,p.rubber);
   }
-  const weapon=group(aim,'soldier-rifle',-.066,.167,.11);
+  const weaponSpec=MILITARY_WEAPONS.soldier,weapon=group(aim,'soldier-rifle',...weaponSpec.pitchPivot.map((v,i)=>v-weaponSpec.yawPivot[i]));
   block(weapon,'rifle-stock',0,0,-.103,.058,.062,.145,p.dark);
   block(weapon,'rifle-receiver',0,0,.018,.067,.06,.13,p.graphite);
   block(weapon,'rifle-handguard',0,.004,.111,.064,.058,.115,p.dark);
@@ -62,21 +65,30 @@ export function createSoldierArt(parent,{palette}={}){
   const tip=mesh(weapon,'rifle-tip',f.cylinder,p.graphite,0,.007,.294,.020,.03,.020);tip.rotation.x=Math.PI/2;
   const muzzle=new THREE.Object3D();muzzle.name='soldier-muzzle';muzzle.position.set(0,.007,.309);muzzle.userData.projectile='tracer';weapon.add(muzzle);
   const grips=[new THREE.Vector3(0,-.039,-.05),new THREE.Vector3(.006,-.036,.13)];
-  const shoulders=[new THREE.Vector3(-.145,.197,0),new THREE.Vector3(.145,.197,0)],hand=new THREE.Vector3();
+  const shoulders=[new THREE.Vector3(-.145,.197,0),new THREE.Vector3(.17,.117,.14)],hand=new THREE.Vector3();
+  // The support elbow sits forward of the coat, so the forearm crosses the
+  // chest in open space rather than cutting diagonally through the torso.
+  f.beam(aim,'soldier-left-upper-arm',[.145,.197,0],[.17,.117,.14],.066,p.body,f.box,.08);
   const arms=grips.map((grip,index)=>{
     mesh(weapon,index?'soldier-support-hand':'soldier-trigger-hand',f.sphere,p.skin,grip.x,grip.y,grip.z,.036,.037,.036);
     return block(aim,index?'soldier-left-arm':'soldier-right-arm',0,0,0,.066,.15,.085,p.body);
   });
-  root.userData.animatedNodes=['soldier-aim','soldier-rifle','soldier-right-arm','soldier-left-arm','soldier-right-leg','soldier-left-leg'];
-  function pose({time=0,moving=0,attack=0,aimYaw=0,elevation=0}={}){
+  root.userData.animatedNodes=['soldier-aim','soldier-rifle','soldier-right-arm','soldier-left-arm','soldier-right-leg','soldier-left-leg','soldier-right-knee','soldier-left-knee'];
+  function pose({time=0,moving=0,sprinting=false,attack=0,aimYaw=0,elevation=0}={}){
     if(f.disposed)return;
     time=finite(time);moving=unit(moving);attack=unit(attack);const gait=(time%1)*TAU,kick=recoil(attack);
-    aim.position.y=.29+Math.abs(Math.sin(gait))*.005*moving;aim.position.z=-.009*kick;
+    const run=!!sprinting;
+    aim.position.y=.29+Math.abs(Math.sin(gait))*(run?.016:.005)*moving;aim.position.z=(run?.022:0)*moving-.012*kick;
     aim.rotation.set(0,finite(aimYaw)%TAU,0);
-    weapon.position.z=.11-.022*kick;weapon.rotation.x=-THREE.MathUtils.clamp(finite(elevation),-.55,.85)+.022*kick;weapon.updateMatrix();
+    weapon.position.z=weaponSpec.pitchPivot[2]-.030*kick;weapon.rotation.x=-THREE.MathUtils.clamp(finite(elevation),-.55,.85)+.022*kick;weapon.updateMatrix();
     for(let i=0;i<2;i++){
-      const phase=gait+i*Math.PI,angle=Math.sin(phase)*.27*moving,leg=legs[i];leg.rotation.x=angle;
-      leg.position.y=.27*Math.cos(angle)+(Math.sin(angle)>0?.08:.05)*Math.abs(Math.sin(angle))+Math.max(0,Math.cos(phase))*.021*moving;
+      const phase=gait+i*Math.PI,leg=legs[i],knee=leg.userData.knee,swing=Math.max(0,Math.cos(phase));
+      const angle=Math.sin(phase)*(run?.64:.29)*moving,bend=swing*(run?1.05:.30)*moving;
+      leg.rotation.x=angle;knee.rotation.x=bend;
+      // Place the boot sole analytically: stance never penetrates the floor;
+      // the sprint has a folded recovery leg and a short flight phase.
+      const footAngle=angle+bend,sole=.04*Math.abs(Math.cos(footAngle))+.065*Math.abs(Math.sin(footAngle));
+      leg.position.y=.125*Math.cos(angle)+.105*Math.cos(footAngle)+.015*Math.sin(footAngle)+sole+swing*(run?.055:.022)*moving+(run?.012*Math.abs(Math.sin(gait))*moving:0);
       hand.copy(grips[i]).applyMatrix4(weapon.matrix);f.beamPose(arms[i],shoulders[i],hand,.066,.08);
     }
   }
@@ -114,7 +126,7 @@ function finGeometry(){
  * animate without shifting the fuselage above or below that flight plane. */
 export function createHelicopterArt(parent,{palette}={}){
   const f=figure(parent,'helicopter',palette),{root,p,group,mesh,block}=f;
-  const lean=group(root,'helicopter-body',0,.70,0),body=group(lean,'helicopter-shell',0,-.70,0),weapons=[];
+  const lean=group(root,'helicopter-body',0,.70,0),body=group(lean,'helicopter-shell',0,-.70,0),muzzles=[];
   mesh(body,'helicopter-fuselage',f.own(fuselageGeometry()),[p.body,p.glass,p.dark]);
   const boomGeometry=f.own(new THREE.CylinderGeometry(.054,.127,1,6));
   f.beam(body,'helicopter-tail-boom',[0,.70,-.68],[0,.97,-2.12],1,p.body,boomGeometry);
@@ -127,13 +139,15 @@ export function createHelicopterArt(parent,{palette}={}){
     f.beam(body,'helicopter-skid-toe',[side*.44,.035,.72],[side*.44,.105,.90],.035,p.graphite,f.cylinder);
     for(const z of [-.43,.46])f.beam(body,'helicopter-skid-strut',[side*.25,.48,z],[side*.44,.07,z],.033,p.steel,f.cylinder);
     const wing=block(body,'helicopter-stub-wing',side*.57,.61,-.05,.66,.07,.34,p.body);wing.rotation.z=-side*.08;
-    const aim=group(body,`helicopter-aim-${side<0?'left':'right'}`,side*.82,.50,.09),pitch=group(aim,`helicopter-elevation-${side<0?'left':'right'}`);weapons.push({aim,pitch});
-    const pod=mesh(pitch,'helicopter-rocket-pod',f.cylinder,p.dark,0,0,0,.145,.68,.145);pod.rotation.x=Math.PI/2;
-    const rim=mesh(pitch,'rocket-pod-rim',f.cylinder,p.steel,0,0,.345,.147,.025,.147);rim.rotation.x=Math.PI/2;
-    const face=mesh(pitch,'rocket-pod-face',f.cylinder,p.graphite,0,0,.361,.119,.012,.119);face.rotation.x=Math.PI/2;
-    for(const [x,y]of [[-.047,-.027],[.047,-.027],[0,.054]]){
-      const tube=mesh(pitch,'rocket-tube',f.cylinder,p.rubber,x,y,.369,.031,.008,.031);tube.rotation.x=Math.PI/2;
-    }
+    // Fixed forward guns share the aircraft frame; there is no turret or
+    // aiming hinge. Their brackets visibly join the fuselage shoulders.
+    const toe=-side*(MILITARY_WEAPONS.helicopter.toeIn??0),gun=group(body,`helicopter-gun-${side<0?'left':'right'}`,side*.46-Math.sin(toe)*.44,.34,1.36-Math.cos(toe)*.44);gun.rotation.y=toe;
+    f.beam(body,'helicopter-gun-mount',[side*.26,.53,.45],[side*.46,.36,.73],.065,p.body);
+    block(gun,'helicopter-gun-receiver',0,0,-.10,.105,.115,.31,p.graphite);
+    block(gun,'helicopter-ammunition-box',side*.07,.015,-.12,.07,.10,.15,p.dark);
+    const barrel=mesh(gun,'helicopter-machinegun-barrel',f.cylinder,p.steel,0,0,.245,.022,.36,.022);barrel.rotation.x=Math.PI/2;
+    const tip=mesh(gun,'helicopter-machinegun-tip',f.cylinder,p.graphite,0,0,.425,.031,.03,.031);tip.rotation.x=Math.PI/2;
+    const muzzle=new THREE.Object3D();muzzle.name=`helicopter-muzzle-${side<0?'left':'right'}`;muzzle.position.set(0,0,.44);muzzle.userData.projectile='tracer';gun.add(muzzle);muzzles.push(muzzle);
   }
   mesh(body,'helicopter-rotor-mast',f.cylinder,p.steel,0,1.135,-.11,.055,.32,.055);
   const rotor=group(body,'helicopter-main-rotor',0,1.31,-.11);
@@ -143,14 +157,13 @@ export function createHelicopterArt(parent,{palette}={}){
   const tailRotor=group(body,'helicopter-tail-rotor',-.10,1.04,-2.12);
   block(tailRotor,'tail-rotor-blade',0,0,0,.035,.61,.065,p.graphite);block(tailRotor,'tail-rotor-blade',-.007,0,0,.035,.065,.61,p.graphite);
   const tailHub=mesh(tailRotor,'tail-rotor-hub',f.cylinder,p.steel,0,0,0,.055,.12,.055);tailHub.rotation.z=Math.PI/2;
-  const muzzle=new THREE.Object3D();muzzle.name='helicopter-muzzle';muzzle.position.set(0,.054,.373);muzzle.userData.projectile='rocket';weapons[0].pitch.add(muzzle);
-  root.userData.animatedNodes=['helicopter-aim-left','helicopter-aim-right','helicopter-elevation-left','helicopter-elevation-right','helicopter-body','helicopter-main-rotor','helicopter-tail-rotor'];
+  const muzzle=muzzles[0];
+  root.userData.animatedNodes=['helicopter-body','helicopter-main-rotor','helicopter-tail-rotor'];
   function pose({time=0,moving=0,attack=0,aimYaw=0,elevation=0,pitch=0,roll=0}={}){
     if(f.disposed)return;
     time=finite(time);moving=unit(moving);attack=unit(attack);const phase=(time%1)*TAU,kick=recoil(attack);
-    for(const weapon of weapons){weapon.aim.rotation.y=finite(aimYaw)%TAU;weapon.pitch.rotation.x=-THREE.MathUtils.clamp(finite(elevation),-1.3,.65);}
-    lean.position.z=-.018*kick;lean.rotation.set(THREE.MathUtils.clamp(finite(pitch),-.4,.4)+.012*kick,0,THREE.MathUtils.clamp(finite(roll),-.4,.4),'YXZ');
+    lean.position.z=-.018*kick;lean.rotation.set(THREE.MathUtils.clamp(finite(pitch),-.65,1.25)-.012*kick,0,THREE.MathUtils.clamp(finite(roll),-.5,.5),'YXZ');
     rotor.rotation.y=(phase*4)%TAU;tailRotor.rotation.x=(phase*6)%TAU;
   }
-  pose();return{root,muzzle,pose,dispose:f.dispose};
+  pose();return{root,muzzle,muzzles,pose,dispose:f.dispose};
 }

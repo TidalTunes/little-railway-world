@@ -7,7 +7,7 @@ export const MILITARY_ART=Object.freeze({
   soldier:{name:'Foot soldier',attackDuration:.42,projectile:'tracer'},
   tank:{name:'Tank',attackDuration:.72,projectile:'shell'},
   artillery:{name:'Artillery',attackDuration:1.1,projectile:'arc'},
-  helicopter:{name:'Attack helicopter',attackDuration:.55,projectile:'rocket'},
+  helicopter:{name:'Attack helicopter',attackDuration:.26,projectile:'tracer'},
 });
 const builders={soldier:createSoldierArt,tank:createTankArt,artillery:createArtilleryArt,helicopter:createHelicopterArt};
 

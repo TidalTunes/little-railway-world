@@ -337,3 +337,25 @@ test('relative mouse movement cancels a drag click even when client coordinates 
   f.window.dispatch('blur');assert.equal(f.input.sample().fire,false);
   f.key('e');assert.equal(f.input.sample().swing,true);
 });
+
+test('holding secondary aim and primary fire together survives either button release',t=>{
+  const f=fixture(t,{initialActive:true,combat:()=>true});
+  const press=f.canvas.dispatch('pointerdown',{button:2,pointerType:'mouse'});
+  assert.equal(press.defaultPrevented,false,'browser compatibility events must remain available for the second button');
+  assert.equal(press.stopped,true,'combat input must still stop strategy handlers');
+  f.canvas.dispatch('mousedown',{button:2});
+  let sample=f.input.sample();assert.equal(sample.aim,true);assert.equal(sample.aimPressed,true);assert.equal(sample.fire,false);
+  assert.equal(f.input.sample().aimPressed,false,'one toggle per right press, despite mouse compatibility events');
+  f.canvas.dispatch('mousedown',{button:0});sample=f.input.sample();assert.equal(sample.aim,true);assert.equal(sample.fire,true);
+  f.window.dispatch('mouseup',{button:0});sample=f.input.sample();assert.equal(sample.fire,false);assert.equal(sample.aim,true);
+  f.window.dispatch('pointerup',{button:2});assert.equal(f.input.sample().aim,false);
+  f.canvas.dispatch('pointerdown',{button:0});f.canvas.dispatch('mousedown',{button:2});sample=f.input.sample();assert.equal(sample.fire,true);assert.equal(sample.aim,true);
+  f.window.dispatch('mouseup',{button:2});sample=f.input.sample();assert.equal(sample.aim,false);assert.equal(sample.fire,true);
+  f.window.dispatch('blur');sample=f.input.sample();assert.equal(sample.aim,false);assert.equal(sample.fire,false);
+});
+
+test('overhead targeting reads the free cursor without rotating the ground camera',t=>{
+  const f=fixture(t,{initialActive:true,combat:()=>true});f.canvas.getBoundingClientRect=()=>({left:10,top:20,width:100,height:80});
+  f.looking=false;f.input.sample();f.canvas.dispatch('pointermove',{clientX:85,clientY:40});
+  const sample=f.input.sample();assert.deepEqual(sample.cursor,{x:.5,y:.5});assert.equal(sample.lookX,0);assert.equal(sample.lookY,0);
+});

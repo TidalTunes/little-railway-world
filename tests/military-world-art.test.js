@@ -76,8 +76,8 @@ test('health billboards keep their screen proportions while the world flattens t
 });
 
 test('ground-view health and shields respect nearby range and terrain occlusion',t=>{
-  const{art,camera}=fixture(t),simulation={units:[unit('near','tank',{shielded:true}),unit('far','tank',{x:60,shielded:true})],membershipRevision:1,spawnZones:zones};
-  camera.left=-100;camera.right=100;camera.updateProjectionMatrix();
+  const{art,camera}=fixture(t),simulation={units:[unit('near','tank',{shielded:true}),unit('far','tank',{x:170,shielded:true})],membershipRevision:1,spawnZones:zones};
+  camera.left=-200;camera.right=200;camera.updateProjectionMatrix();
   art.update(.1,{simulation,camera,walkingWeight:1});assert.equal(art.stats.healthBars,1);assert.equal(art.stats.protected,1);assert.equal(art.root.getObjectByName('military-health-detail').material.depthTest,true);
   art.update(.1,{simulation,camera,walkingWeight:0});assert.equal(art.stats.healthBars,2);assert.equal(art.root.getObjectByName('military-health-detail').material.depthTest,false);
 });
@@ -151,4 +151,17 @@ test('moving 144 globe avatars preserves weapon elevation when a new vehicle joi
     assert.ok(Array.from(mesh.instanceMatrix.array.subarray(0,mesh.count*16)).every(Number.isFinite));
     assert.ok(Array.from(mesh.geometry.attributes.militaryAim.array.subarray(0,mesh.count*4)).every(Number.isFinite));
   }
+});
+
+
+test('world rendering forwards sprint changes and keeps helicopter firing on the fixed body axis',t=>{
+  const{art,camera}=fixture(t),soldier=unit('runner','soldier',{moving:true}),heli=unit('gunship','helicopter',{y:5,z:-3,pitch:.2});
+  const simulation={units:[soldier,heli],membershipRevision:1};art.update(.02,{simulation,camera,walkingWeight:1});
+  soldier.sprinting=true;art.update(.02,{simulation,camera,walkingWeight:1});
+  assert.equal(art.root.getObjectByName('soldier-near').geometry.attributes.militaryState.getX(0),2);
+  heli.heading=.4;heli.pitch=.7;heli.roll=-.15;heli.shotSequence=1;
+  const forward=getMilitaryForward(heli),from=getMilitaryMuzzle(heli),event={type:'shot',unitId:heli.id,kind:'helicopter',shotSequence:1,forward,from,to:{x:from.x+forward.x*20,y:from.y+forward.y*20,z:from.z+forward.z*20},projectile:'tracer',duration:.1};
+  art.update(.02,{simulation,camera,walkingWeight:1,events:[event]});const pose=art.poseFor(heli.id);
+  assert.equal(pose.heading,heli.heading);assert.equal(pose.pitch,heli.pitch);assert.equal(pose.roll,heli.roll);
+  assert.equal(pose.aimYaw,0);assert.equal(pose.elevation,0);assert.equal(pose.shotSequence,1);
 });

@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createSoldierArt,createHelicopterArt} from '../src/military-figures.js';
+import {MILITARY_WEAPONS,getMilitaryForward,getMilitaryMuzzle} from '../src/military-kinematics.js';
 
-const variants=[['soldier',createSoldierArt,'tracer'],['helicopter',createHelicopterArt,'rocket']];
+const variants=[['soldier',createSoldierArt,'tracer'],['helicopter',createHelicopterArt,'tracer']];
 const paletteNames=['body','light','dark','roof','accent','trim','graphite','steel','rubber','skin','glass','canvas'];
 function fixture(t,create){
   const parent=new THREE.Group(),sibling=new THREE.Group();parent.add(sibling);
@@ -24,31 +25,31 @@ for(const[kind,create,projectile]of variants){
     });
     const bounds=new THREE.Box3().setFromObject(art.root,true),size=bounds.getSize(new THREE.Vector3());
     assert.equal(art.root.userData.kind,kind);assert.equal(art.muzzle.userData.projectile,projectile);near(bounds.min.y,0);
-    if(kind==='soldier'){assert.ok(size.y>.72&&size.y<.78);assert.ok(size.x>.28&&size.x<.42);assert.ok(size.z<.6);}
+    if(kind==='soldier'){assert.ok(size.y>.72&&size.y<.78);assert.ok(size.x>.28&&size.x<.46);assert.ok(size.z<.6);}
     else{near(size.x,4.5);assert.ok(size.y>1.3&&size.y<1.5);assert.ok(size.z>4.4&&size.z<4.7);}
-    assert.ok(meshes<=(kind==='soldier'?24:42));assert.ok(triangles<(kind==='soldier'?400:1100));assert.ok(geometries.size<=5);
+    assert.ok(meshes<=(kind==='soldier'?26:42));assert.ok(triangles<(kind==='soldier'?400:1100));assert.ok(geometries.size<=5);
     assert.ok([...usedMaterials].every(material=>Object.values(palette).includes(material)),'supplied paints are shared without clones');
     assert.ok(usedMaterials.has(palette.body)&&usedMaterials.has(palette.graphite));
     for(const geometry of geometries)for(const array of[geometry.attributes.position.array,geometry.attributes.normal.array])assert.ok(array.every(Number.isFinite));
-    const pose=muzzlePose(art);assert.deepEqual(pose.direction.toArray(),[0,0,1]);assert.ok(pose.point.z>.4);
+    const pose=muzzlePose(art);assert.ok(pose.direction.distanceTo(new THREE.Vector3().copy(getMilitaryForward({kind})))<1e-9);assert.ok(pose.point.z>.4);
   });
 
   test(`${kind} muzzle turns right for positive yaw and upward for positive elevation`,t=>{
     const{art,parent}=fixture(t,create),yaw=.9,elevation=.4;
     art.pose({aimYaw:yaw,elevation});const aimed=muzzlePose(art);
-    const expectedDirection=new THREE.Vector3(Math.sin(yaw)*Math.cos(elevation),Math.sin(elevation),Math.cos(yaw)*Math.cos(elevation));
+    const expectedDirection=new THREE.Vector3().copy(getMilitaryForward({kind,aimYaw:yaw,elevation}));
     assert.ok(aimed.direction.distanceTo(expectedDirection)<1e-9);
     const expectedPoint=aimed.point.clone().applyAxisAngle(new THREE.Vector3(0,1,0),.7).add(new THREE.Vector3(4,2,-7));
     parent.position.set(4,2,-7);parent.rotation.y=.7;parent.updateMatrixWorld(true);
     assert.ok(muzzlePose(art).point.distanceTo(expectedPoint)<1e-9);
-    const tipName=kind==='soldier'?'rifle-tip':'rocket-tube',tipCandidates=[];art.root.traverse(node=>{if(node.name===tipName)tipCandidates.push(node);});
+    const tipName=kind==='soldier'?'rifle-tip':'helicopter-machinegun-tip',tipCandidates=[];art.root.traverse(node=>{if(node.name===tipName)tipCandidates.push(node);});
     assert.ok(tipCandidates.some(tip=>new THREE.Box3().setFromObject(tip,true).expandByScalar(1e-7).containsPoint(muzzlePose(art).point)),'projectile originates at a visible barrel opening');
   });
 
   test(`${kind} gives a brief recoil after firing, then returns to its exact idle pose`,t=>{
     const{art}=fixture(t,create),neutral=transforms(art.root),rest=muzzlePose(art).point;
     art.pose({attack:.18});assert.deepEqual(transforms(art.root),neutral,'fire at .18 uses an unretracted muzzle');
-    art.pose({attack:.315});const kicked=muzzlePose(art).point;assert.ok(kicked.z<rest.z-.01);assert.ok(Math.abs(kicked.y-rest.y)<.012);
+    art.pose({attack:.315});const kicked=muzzlePose(art).point;assert.ok(kicked.z<rest.z-.01);assert.ok(Math.abs(kicked.y-rest.y)<.02);
     art.pose({attack:1});assert.deepEqual(transforms(art.root),neutral);
   });
 
@@ -61,7 +62,7 @@ for(const[kind,create,projectile]of variants){
       art.pose(pose);art.root.updateMatrixWorld(true);art.root.traverse(node=>assert.ok(node.matrixWorld.elements.every(Number.isFinite)));assert.deepEqual(transforms(art.root)[0],placement);
     }
     const after=[];art.root.traverse(node=>{if(node.isMesh)after.push(node.geometry);});assert.deepEqual(after,geometries);
-    assert.equal(new Set(art.root.userData.animatedNodes).size,kind==='soldier'?6:7);
+    assert.equal(new Set(art.root.userData.animatedNodes).size,kind==='soldier'?8:3);
     for(const name of art.root.userData.animatedNodes)assert.ok(art.root.getObjectByName(name),`${name} is available to the instanced clip compiler`);
     art.pose({time:.125,moving:1});const cycle=transforms(art.root);art.pose({time:1.125,moving:1});assert.deepEqual(transforms(art.root),cycle,'one-second baked locomotion clips wrap without a seam');
   });
@@ -98,13 +99,36 @@ test('helicopter rotors move while the fuselage keeps a fixed caller-controlled 
   const shell=art.root.getObjectByName('helicopter-fuselage');assert.ok(shell.material.length===3,'glass and paint share the same continuous shell');
 });
 
-test('helicopter banks around its fuselage while rocket pods aim independently without leaving their mounts',t=>{
+test('helicopter twin machine guns stay fixed to the banked body and alternate canonical muzzles',t=>{
   const{art}=fixture(t,createHelicopterArt);art.root.position.y=5;
-  art.pose({pitch:.24,roll:-.19});art.root.updateMatrixWorld(true);
-  const mounts=['left','right'].map(side=>art.root.getObjectByName(`helicopter-aim-${side}`)),before=mounts.map(node=>node.getWorldPosition(new THREE.Vector3()));
-  const shell=art.root.getObjectByName('helicopter-shell'),orientation=shell.getWorldQuaternion(new THREE.Quaternion());
-  art.pose({pitch:.24,roll:-.19,aimYaw:.7,elevation:-.8});art.root.updateMatrixWorld(true);
-  assert.equal(art.root.position.y,5);assert.ok(shell.getWorldQuaternion(new THREE.Quaternion()).angleTo(orientation)<1e-8,'weapon aiming does not twist the aircraft');
-  mounts.forEach((node,i)=>assert.ok(node.getWorldPosition(new THREE.Vector3()).distanceTo(before[i])<1e-8,'pod keeps its fixed wing attachment'));
-  assert.ok(muzzlePose(art).direction.y<-.7,'rocket launchers can point down from the fixed flight plane');
+  art.pose({pitch:.64,roll:-.19});art.root.updateMatrixWorld(true);
+  const before=art.muzzles.map(node=>({point:node.getWorldPosition(new THREE.Vector3()),quaternion:node.getWorldQuaternion(new THREE.Quaternion())}));
+  art.pose({pitch:.64,roll:-.19,aimYaw:.7,elevation:-.8});art.root.updateMatrixWorld(true);
+  assert.equal(art.root.position.y,5);
+  art.muzzles.forEach((node,i)=>{
+    assert.ok(node.getWorldPosition(new THREE.Vector3()).distanceTo(before[i].point)<1e-8,'aim input cannot move the fixed mount');
+    assert.ok(node.getWorldQuaternion(new THREE.Quaternion()).angleTo(before[i].quaternion)<1e-8);
+    const unit={kind:'helicopter',y:5,pitch:.64,roll:-.19,shotSequence:i};
+    assert.ok(node.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3().copy(getMilitaryMuzzle(unit)))<1e-8);
+    assert.ok(new THREE.Vector3(0,0,1).transformDirection(node.matrixWorld).distanceTo(new THREE.Vector3().copy(getMilitaryForward(unit)))<1e-8);
+  });
+  assert.ok(muzzlePose(art).direction.y<-.5,'the aircraft pitches down to aim rather than twisting a launcher');
+  assert.equal(art.root.getObjectByName('helicopter-rocket-pod'),undefined);
+});
+
+test('soldier sprint folds the recovery knee, lifts the feet, and keeps the rifle clear of the torso',t=>{
+  const{art}=fixture(t,createSoldierArt),knee=art.root.getObjectByName('soldier-right-knee');
+  art.pose({time:0,moving:1});const walkingKnee=knee.rotation.x;
+  art.pose({time:0,moving:1,sprinting:true});assert.ok(knee.rotation.x>walkingKnee*2,'running changes the pose, not merely its playback speed');
+  const boots=[];art.root.traverse(node=>{if(node.name==='soldier-boot')boots.push(node);});
+  for(let i=0;i<60;i++){
+    art.pose({time:i/60,moving:1,sprinting:true});art.root.updateMatrixWorld(true);
+    assert.ok(boots.every(boot=>new THREE.Box3().setFromObject(boot,true).min.y>=-1e-8));
+  }
+  art.pose();art.root.updateMatrixWorld(true);
+  const coat=new THREE.Box3().setFromObject(art.root.getObjectByName('soldier-coat'),true);
+  for(const name of['rifle-stock','rifle-receiver','rifle-magazine']){
+    const gun=new THREE.Box3().setFromObject(art.root.getObjectByName(name),true);
+    assert.ok(gun.max.x<coat.min.x,`${name} sits outside the right side of the coat`);
+  }
 });

@@ -11,12 +11,8 @@ import {surfacePoint,surfaceNormal,surfaceFrame,surfaceOffset,surfaceDisplacemen
 
 export const WALKING=Object.freeze({height:PERSON_HEIGHT,radius:PERSON_RADIUS,speed:2.65,sprintSpeed:4.6,jumpSpeed:4.05,gravity:11.5,
   stepHeight:.32,maxSlope:.78,cameraDistance:2.85,cameraHeight:.50,spawnRailClearance:4.5,fov:54,near:.045,far:140});
-export const TPS_CAMERA=Object.freeze({
-  soldier:Object.freeze({distance:2.85,height:.82,shoulder:.44,pitch:.035}),
-  tank:Object.freeze({distance:6,height:1.8,shoulder:1.25,pitch:.06}),
-  artillery:Object.freeze({distance:6,height:1.65,shoulder:1.15,pitch:.045}),
-  helicopter:Object.freeze({distance:8,height:1.6,shoulder:1.5,pitch:.07}),
-});
+export {TPS_CAMERA} from './tps-camera.js';
+import {TPS_CAMERA,createTpsCameraState} from './tps-camera.js';
 const tau=Math.PI*2,clamp=THREE.MathUtils.clamp;
 const physicsStep=1/120;
 const swingDuration=TRAVELLER_SWING_DURATION;
@@ -33,7 +29,8 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
   const position={x:0,y:0,z:0},previousPosition={x:0,y:0,z:0},renderPosition={x:0,y:0,z:0},velocity={x:0,y:0,z:0},matrix=new THREE.Matrix4(),frame=new THREE.Matrix4(),shadowTilt=new THREE.Matrix4().makeRotationX(-Math.PI/2);
   const up=new THREE.Vector3(),groundPoint=new THREE.Vector3(),target=new THREE.Vector3(),desired=new THREE.Vector3(),direction=new THREE.Vector3();
   const forwardVector=new THREE.Vector3(),rightVector=new THREE.Vector3(),ray=new THREE.Raycaster(),hits=[];ray.firstHitOnly=true;
-  const viewDirection=new THREE.Vector3(),cameraPivot=new THREE.Vector3();
+  const viewDirection=new THREE.Vector3(),cameraPivot=new THREE.Vector3(),topTarget=new THREE.Vector3(),topPosition=new THREE.Vector3();
+  const tps=createTpsCameraState();let cameraStyle=null;
   const contact={},slide={},escape={},stepPoint={},samplePoint={},renderOrigin={},renderDelta={},groundTarget=new THREE.Vector3();
   let collisionLines=getCollisionLines()??[],routeTree=polylineTree(collisionLines),railSegments=[],railFocus={x:Infinity,z:Infinity};
   const railA={},railB={};
@@ -59,7 +56,7 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
         if(mesh.isInstancedMesh&&!mesh.boundingSphere)mesh.computeBoundingSphere();
         if(!geometry.boundingSphere)geometry.computeBoundingSphere();
         meshSphere.copy(mesh.boundingSphere??geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
-        return meshSphere.distanceToPoint(meshCenter)<=WALKING.cameraDistance+4;
+        return meshSphere.distanceToPoint(meshCenter)<=Math.max(WALKING.cameraDistance,TPS_CAMERA[followKind]?.distance??0)+5;
       });stats.meshes=meshes.length;stats.meshSelections++;
     }
     const next=getCollisionPlacements()??[];
@@ -185,14 +182,15 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
     // Feet follow continuous supports; only the viewing focus eases
     // those small height changes; camera position and aim share that same focus.
     cameraElevation=snap||dt<=0?renderPosition.y:THREE.MathUtils.lerp(cameraElevation,renderPosition.y,1-Math.exp(-14*dt));
-    const profile=TPS_CAMERA[followKind],distance=profile?.distance??WALKING.cameraDistance;
+    const profile=cameraStyle??TPS_CAMERA[followKind],distance=profile?.distance??WALKING.cameraDistance;
+    const cameraPitch=pitch-(profile?.recoil??0),cameraOrbit=orbit+(profile?.yawKick??0);
     target.copy(surfacePoint(world,renderPosition.x,cameraElevation+(profile?.height??WALKING.cameraHeight),renderPosition.z,groundTarget));
     cameraPivot.copy(target);
-    const horizontal=Math.cos(pitch)*distance;
-    desired.copy(target).addScaledVector(rightVector,-Math.sin(orbit)*horizontal).addScaledVector(forwardVector,-Math.cos(orbit)*horizontal).addScaledVector(up,Math.sin(pitch)*distance);
+    const horizontal=Math.cos(cameraPitch)*distance;
+    desired.copy(target).addScaledVector(rightVector,-Math.sin(cameraOrbit)*horizontal).addScaledVector(forwardVector,-Math.cos(cameraOrbit)*horizontal).addScaledVector(up,Math.sin(cameraPitch)*distance);
     // A possessed body sits below and to the left of the sightline. Cursor
     // look controls the camera ray itself; it never looks back at the body.
-    if(profile)desired.addScaledVector(rightVector,-Math.cos(orbit)*profile.shoulder).addScaledVector(forwardVector,Math.sin(orbit)*profile.shoulder);
+    if(profile)desired.addScaledVector(rightVector,-Math.cos(cameraOrbit)*profile.shoulder).addScaledVector(forwardVector,Math.sin(cameraOrbit)*profile.shoulder);
     direction.subVectors(desired,target);const length=direction.length();direction.divideScalar(length);
     const hit=cast(target,direction,length+.14);
     const obstruction=Math.min(hit?.distance??length,walkingRayDistance(bodies,target,direction,length),walkingRayDistance(trainBodies,target,direction,length));
@@ -203,9 +201,15 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
     cameraArm=snap||dt<=0||allowed<cameraArm?allowed:THREE.MathUtils.lerp(cameraArm,allowed,1-Math.exp(-15*dt));
     camera.position.copy(target).addScaledVector(direction,cameraArm);
     if(profile){
-      viewDirection.copy(rightVector).multiplyScalar(Math.sin(orbit)*Math.cos(pitch)).addScaledVector(forwardVector,Math.cos(orbit)*Math.cos(pitch)).addScaledVector(up,-Math.sin(pitch));
+      viewDirection.copy(rightVector).multiplyScalar(Math.sin(cameraOrbit)*Math.cos(cameraPitch)).addScaledVector(forwardVector,Math.cos(cameraOrbit)*Math.cos(cameraPitch)).addScaledVector(up,-Math.sin(cameraPitch));
       target.copy(camera.position).addScaledVector(viewDirection,distance+8);
     }
+    if(profile?.top>0.00001){
+      topTarget.copy(cameraPivot).addScaledVector(rightVector,Math.sin(orbit)*48).addScaledVector(forwardVector,Math.cos(orbit)*48);
+      topPosition.copy(topTarget).addScaledVector(up,92).addScaledVector(rightVector,-Math.sin(orbit)*8).addScaledVector(forwardVector,-Math.cos(orbit)*8);
+      camera.position.lerp(topPosition,profile.top);target.lerp(topTarget,profile.top);
+    }
+    const fov=profile?.fov??WALKING.fov,far=followKind?260:WALKING.far;if(Math.abs(camera.fov-fov)>1e-7||camera.far!==far){camera.fov=fov;camera.far=far;camera.updateProjectionMatrix();}
     camera.up.copy(up);camera.lookAt(target);camera.updateMatrixWorld(true);
   }
 
@@ -319,8 +323,12 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
       const changed=unit.id!==followId;
       followId=unit.id;followKind=unit.kind;active=initialized=true;
       if(changed){orbit=unit.heading??0;pitch=TPS_CAMERA[unit.kind]?.pitch??.035;cameraArm=WALKING.cameraDistance;}
-      orbit=wrap(orbit+(Number.isFinite(input.lookX)?input.lookX:0));
-      pitch=clamp(pitch+(Number.isFinite(input.lookY)?input.lookY:0),-.38,Math.PI*65/180);
+      cameraStyle=tps.update(unit,dt,input,input.reducedMotion);
+      const sensitivity=1-cameraStyle.blend*.6;
+      if(!cameraStyle.overhead){
+        orbit=wrap(orbit+(Number.isFinite(input.lookX)?input.lookX:0)*sensitivity);
+        pitch=clamp(pitch+(Number.isFinite(input.lookY)?input.lookY:0)*sensitivity,-.72,Math.PI*65/180);
+      }
       Object.assign(position,{x:unit.x,y:unit.y,z:unit.z});Object.assign(renderPosition,position);Object.assign(previousPosition,position);
       heading=bodyTurn=unit.heading??orbit;floorHeight=renderFloorHeight=unit.ground??unit.y;grounded=!unit.airborne;
       refreshScene(changed);updateCamera(dt,changed);root.visible=false;
@@ -328,7 +336,7 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
       if(input.swing&&swingTime>=swingDuration&&unit.kind==='soldier'){swingTime=0;stats.swings++;}
       return true;
     },
-    get kind(){return followKind??'soldier';},get swinging(){return swingTime<swingDuration;},get active(){return active;},get initialized(){return initialized;},get grounded(){return grounded;},get heading(){return orbit;},get facingHeading(){return bodyTurn;},get pitch(){return pitch;},
+    get overhead(){return tps.overhead;},get aimBlend(){return tps.blend;},get kind(){return followKind??'soldier';},get swinging(){return swingTime<swingDuration;},get active(){return active;},get initialized(){return initialized;},get grounded(){return grounded;},get heading(){return orbit;},get facingHeading(){return bodyTurn;},get pitch(){return pitch;},
     enter(focus,initialHeading=0,{respawn=false}={}){
       if(disposed)return false;
       if(initialized&&!respawn){active=true;root.visible=true;refreshScene(true);setPose(0,0);updateCamera(0,true);return true;}
@@ -338,7 +346,7 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
       floorHeight=previousFloorHeight=renderFloorHeight=spawn.y-.035;
       pitch=Math.PI/10;accumulator=0;jumpDown=false;poseSpeed=runBlend=gait=0;swingTime=swingDuration;swingDown=false;grounded=true;active=initialized=true;root.visible=true;refreshScene(true);setPose(0,0);updateCamera(0,true);return true;
     },
-    exit(){active=false;root.visible=false;poseSpeed=runBlend=0;swingTime=swingDuration;swingDown=false;setPose(0,0);velocity.x=velocity.y=velocity.z=0;jumpDown=false;return{...position};},
+    exit(){tps.leave();active=false;root.visible=false;poseSpeed=runBlend=0;swingTime=swingDuration;swingDown=false;setPose(0,0);velocity.x=velocity.y=velocity.z=0;jumpDown=false;return{...position};},
     resize(aspect){camera.aspect=Math.max(.01,Number.isFinite(aspect)?aspect:1);camera.updateProjectionMatrix();},
     dispose(){if(disposed)return;disposed=true;active=false;swingTime=swingDuration;swingDown=false;root.removeFromParent();art.dispose();root.clear();cap?.dispose();},
   };
