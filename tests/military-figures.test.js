@@ -46,10 +46,12 @@ for(const[kind,create,projectile]of variants){
     assert.ok(tipCandidates.some(tip=>new THREE.Box3().setFromObject(tip,true).expandByScalar(1e-7).containsPoint(muzzlePose(art).point)),'projectile originates at a visible barrel opening');
   });
 
-  test(`${kind} gives a brief recoil after firing, then returns to its exact idle pose`,t=>{
+  test(`${kind} ${kind==='helicopter'?'keeps its airframe steady throughout firing':'gives a brief recoil after firing, then returns to its exact idle pose'}`,t=>{
     const{art}=fixture(t,create),neutral=transforms(art.root),rest=muzzlePose(art).point;
     art.pose({attack:.18});assert.deepEqual(transforms(art.root),neutral,'fire at .18 uses an unretracted muzzle');
-    art.pose({attack:.315});const kicked=muzzlePose(art).point;assert.ok(kicked.z<rest.z-.01);assert.ok(Math.abs(kicked.y-rest.y)<.02);
+    art.pose({attack:.315});const kicked=muzzlePose(art).point;
+    if(kind==='helicopter'){assert.deepEqual(transforms(art.root),neutral);assert.ok(kicked.equals(rest));}
+    else{assert.ok(kicked.z<rest.z-.01);assert.ok(Math.abs(kicked.y-rest.y)<.02);}
     art.pose({attack:1});assert.deepEqual(transforms(art.root),neutral);
   });
 

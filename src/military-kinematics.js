@@ -4,7 +4,7 @@ const weapon=(yawPivot,pitchPivot,muzzle,options)=>Object.freeze({yawPivot:Objec
 export const MILITARY_WEAPONS=Object.freeze({
   soldier:weapon([0,.29,0],[-.17,.457,.15],[-.17,.464,.459],{minElevation:-.55,maxElevation:.85,yawRate:4.5,elevationRate:3,yawLimit:1.35,restElevation:0,tolerance:.025}),
   tank:weapon([0,.88,-.08],[0,1.15,.37],[0,1.15,1.89],{minElevation:-.22,maxElevation:.65,yawRate:1.3,elevationRate:.7,yawLimit:Math.PI,restElevation:0,tolerance:.018}),
-  artillery:weapon([0,.90,.10],[0,1.15,.25],[0,1.15,1.483],{minElevation:.55,maxElevation:1.3,yawRate:.85,elevationRate:.6,yawLimit:.85,restElevation:.55,tolerance:.02}),
+  artillery:weapon([0,.90,.10],[0,1.15,.25],[0,1.15,1.483],{minElevation:-.12,maxElevation:1.3,yawRate:.85,elevationRate:.6,yawLimit:.85,restElevation:.55,tolerance:.02}),
   helicopter:weapon([0,.70,0],[0,.70,0],[-.46,.34,1.36],{bodyPivot:Object.freeze([0,.70,0]),muzzles:Object.freeze([Object.freeze([-.46,.34,1.36]),Object.freeze([.46,.34,1.36])]),fixed:true,toeIn:Math.atan(.46/25),minElevation:0,maxElevation:0,yawRate:0,elevationRate:0,yawLimit:0,restElevation:0,tolerance:.025,bodyMinPitch:-.65,bodyMaxPitch:1.25,bodyPitchRate:1.6}),
 });
 export const MILITARY_MOTION=Object.freeze({
@@ -16,6 +16,15 @@ export const MILITARY_MOTION=Object.freeze({
 export const militaryAngle=value=>Math.atan2(Math.sin(value),Math.cos(value));
 export const militaryApproach=(value,target,step)=>value+Math.max(-step,Math.min(step,target-value));
 export const militaryTurn=(value,target,step)=>militaryAngle(value+Math.max(-step,Math.min(step,militaryAngle(target-value))));
+export const ARTILLERY_BALLISTICS=Object.freeze({gravity:18,muzzleSpeed:30});
+/** Solve the lower of the two ballistic arcs at one fixed muzzle speed.
+ * Impossible targets retain a finite edge trajectory for invalid previews. */
+export function solveArtilleryFlight(horizontal,vertical=0){
+  const distance=Math.max(.001,horizontal),{gravity,muzzleSpeed}=ARTILLERY_BALLISTICS,speedSquared=muzzleSpeed*muzzleSpeed;
+  const discriminant=speedSquared*speedSquared-gravity*(gravity*distance*distance+2*vertical*speedSquared);
+  const elevation=Math.atan((speedSquared-Math.sqrt(Math.max(0,discriminant)))/(gravity*distance)),velocityHorizontal=muzzleSpeed*Math.cos(elevation),velocityY=muzzleSpeed*Math.sin(elevation),duration=distance/velocityHorizontal;
+  return{valid:discriminant>=-1e-8,duration,arcHeight:gravity*duration*duration/8,velocityY,velocityHorizontal,elevation};
+}
 function rotateX(p,a){const c=Math.cos(a),s=Math.sin(a),y=p.y;p.y=y*c-p.z*s;p.z=y*s+p.z*c;return p;}
 function rotateY(p,a){const c=Math.cos(a),s=Math.sin(a),x=p.x;p.x=x*c+p.z*s;p.z=p.z*c-x*s;return p;}
 function rotateZ(p,a){const c=Math.cos(a),s=Math.sin(a),x=p.x;p.x=x*c-p.y*s;p.y=x*s+p.y*c;return p;}

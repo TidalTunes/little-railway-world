@@ -13,12 +13,12 @@ export function createMilitaryAim(world){
   const localRay=new Ray(),frame=new Matrix4(),inverse=new Matrix4();
   let source=null,bodies=[],nearby=[],focus={x:Infinity,z:Infinity},lastRange=0;
   const chart=p=>{if(!world.surface)return{x:p.x,y:p.y,z:p.z};const c=surfaceCoordinates(world,p);return{x:c.x,y:c.elevation,z:c.z};};
-  return function pick({ray,unit,units=[],placements=[],range}){
+  return function pick({ray,unit,units=[],placements=[],range,groundBeyondRange=false}){
     surfacePoint(world,unit.x,unit.y+.5,unit.z,center);
     relative.subVectors(center,ray.origin);const along=relative.dot(ray.direction),perpendicular=Math.max(0,relative.lengthSq()-along*along);
     let nearest=Math.max(.1,along+Math.sqrt(Math.max(0,range*range-perpendicular))),hit='range',unitId=null;
     const ground=pickWorldGround(world,ray);
-    if(ground){surfacePoint(world,ground.x,ground.y,ground.z,point);const d=point.distanceTo(ray.origin);if(d<nearest){nearest=d;hit='terrain';}}
+    if(ground){surfacePoint(world,ground.x,ground.y,ground.z,point);const d=point.distanceTo(ray.origin);if(d<nearest||groundBeyondRange){nearest=d;hit='terrain';}}
     if(placements!==source){source=placements;bodies=placements.flatMap(p=>walkingPlacementShapes(world,p));focus.x=Infinity;}
     // Filter by the ray's bounded catchment, not by every decorative mesh.
     if(range!==lastRange||!Number.isFinite(focus.x)||surfaceDistance(world,unit,focus)>2){

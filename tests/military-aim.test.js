@@ -38,6 +38,12 @@ test('airborne targets and empty sky remain on the camera ray',()=>{
   near(new Vector3(sky.point.x,sky.point.y,sky.point.z).distanceTo(new Vector3(0,.5,0)),9);
 });
 
+test('artillery keeps a distant cursor ground point so the weapon can reject it beyond its range circle',()=>{
+  const pick=createMilitaryAim(world),unit={...shooter,kind:'artillery'},ray=toward([0,54,0],[0,0,70]);
+  const bounded=pick({ray,unit,range:50});assert.equal(bounded.hit,'range');
+  const ground=pick({ray,unit,range:50,groundBeyondRange:true});assert.equal(ground.hit,'terrain');near(ground.point.z,70);near(ground.point.y,0);
+});
+
 test('globe crosshair picking uses the same rigid local space through the longitude seam',()=>{
   const globe={...world,surface:{type:'sphere',radius:1600,complete:true,origin:{longitude:0,latitude:0},projection:{type:'equirectangular',radius:1600,centralLongitude:0,centralLatitude:0}}};
   const start=surfaceChartCoordinates(globe,179.999,75),unit={...shooter,...start},enemy={id:'target',kind:'tank',...surfaceOffset(globe,start.x,start.z,8,0),y:0,hp:28,radius:1.35};

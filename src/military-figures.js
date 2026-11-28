@@ -122,8 +122,8 @@ function finGeometry(){
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3));geometry.setIndex(indices);geometry.computeVertexNormals();return geometry;
 }
 
-/** The caller sets the fixed flight altitude on root. The rotor and recoil
- * animate without shifting the fuselage above or below that flight plane. */
+/** The caller sets the fixed flight altitude on root. Only the rotors animate
+ * during firing; rapid machine-gun shots never shake the airframe. */
 export function createHelicopterArt(parent,{palette}={}){
   const f=figure(parent,'helicopter',palette),{root,p,group,mesh,block}=f;
   const lean=group(root,'helicopter-body',0,.70,0),body=group(lean,'helicopter-shell',0,-.70,0),muzzles=[];
@@ -161,8 +161,8 @@ export function createHelicopterArt(parent,{palette}={}){
   root.userData.animatedNodes=['helicopter-body','helicopter-main-rotor','helicopter-tail-rotor'];
   function pose({time=0,moving=0,attack=0,aimYaw=0,elevation=0,pitch=0,roll=0}={}){
     if(f.disposed)return;
-    time=finite(time);moving=unit(moving);attack=unit(attack);const phase=(time%1)*TAU,kick=recoil(attack);
-    lean.position.z=-.018*kick;lean.rotation.set(THREE.MathUtils.clamp(finite(pitch),-.65,1.25)-.012*kick,0,THREE.MathUtils.clamp(finite(roll),-.5,.5),'YXZ');
+    time=finite(time);const phase=(time%1)*TAU;
+    lean.rotation.set(THREE.MathUtils.clamp(finite(pitch),-.65,1.25),0,THREE.MathUtils.clamp(finite(roll),-.5,.5),'YXZ');
     rotor.rotation.y=(phase*4)%TAU;tailRotor.rotation.x=(phase*6)%TAU;
   }
   pose();return{root,muzzle,muzzles,pose,dispose:f.dispose};

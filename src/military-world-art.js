@@ -3,7 +3,7 @@ import {createMilitaryBatch} from './military-batch.js';
 import {createMilitaryEffects} from './military-effects.js';
 import {MILITARY_KINDS,MILITARY_ART} from './military-assets.js';
 import {militaryColors} from './military-palette.js';
-import {MILITARY_WEAPONS,getMilitaryLocalDirection} from './military-kinematics.js';
+import {MILITARY_WEAPONS,getMilitaryLocalDirection,getMilitaryMuzzle} from './military-kinematics.js';
 import {worldSurface} from './world-model.js';
 import {surfacePoint,surfaceNormal,surfaceFrame,surfaceDisplacement,surfaceOffset,rigidSurfacePoseMatrix,chartHeadingForSurface} from './world-surface.js';
 
@@ -96,7 +96,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
   const poses=new Map(),renderUnits=[],teamColors=new Map(),owners=new Map((world.players??[]).map(player=>[player.id,player]));
   const matrix=new THREE.Matrix4(),position=new THREE.Vector3(),size=new THREE.Vector3(),quaternion=new THREE.Quaternion();
   const rootInverse=new THREE.Matrix4(),mapInverse=new THREE.Matrix4();
-  const surfaceMatrix=new THREE.Matrix4(),effectMatrix=new THREE.Matrix4(),effectInverse=new THREE.Matrix4(),surfaceUp=new THREE.Vector3(),surfaceFocus=new THREE.Vector3(),displacement={},offsetPosition={};
+  const surfaceMatrix=new THREE.Matrix4(),effectMatrix=new THREE.Matrix4(),effectInverse=new THREE.Matrix4(),surfaceUp=new THREE.Vector3(),surfaceFocus=new THREE.Vector3(),renderMuzzle=new THREE.Vector3(),displacement={},offsetPosition={};
   const projected=new THREE.Vector3(),view=new THREE.Vector3(),cameraUp=new THREE.Vector3(),cameraRight=new THREE.Vector3(),color=new THREE.Color();
   let revision=null,lastUnits=null,clock=0,disposed=false,drawn=0,healthCount=0,shieldCount=0,selectedCount=0,contactAt=0;
   const colorFor=unit=>{const key=unit.ownerId??unit.team??'teal';if(!teamColors.has(key))teamColors.set(key,militaryColors(owners.get(unit.ownerId)??unit.team??'teal'));return teamColors.get(key);};
@@ -185,10 +185,9 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
     // shot tangent that frame. Correct only its local aim for the smoothed body.
     for(const event of events)if(event.type==='shot'&&finitePoint(event.forward)){
       const pose=poses.get(event.unitId);if(!pose)continue;
-      if(MILITARY_WEAPONS[pose.kind].fixed){
-        // A fixed gun follows the aircraft, never an invisible turret.
-        pose.heading=pose.source.heading;pose.pitch=pose.source.pitch??0;pose.roll=pose.source.roll??0;pose.aimYaw=pose.elevation=0;pose.shotSequence=event.shotSequence??pose.source.shotSequence;batch.setPose(event.unitId,pose);continue;
-      }
+      // Fixed guns use the smoothly interpolated airframe. Snapping its full
+      // pose to each simulation tick makes sustained fire visibly vibrate.
+      if(MILITARY_WEAPONS[pose.kind].fixed)continue;
       const direction=getMilitaryLocalDirection(pose,event.forward);
       pose.aimYaw=Math.atan2(direction.x,direction.z);pose.elevation=Math.atan2(direction.y,Math.hypot(direction.x,direction.z));
       batch.setPose(event.unitId,{aimYaw:pose.aimYaw,elevation:pose.elevation});
@@ -203,7 +202,19 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
         // The target ground has its own curvature. Measuring it in the launch
         // frame keeps impact dust/scorch marks on Earth at long firing ranges.
         if(local)groundY=surfacePoint(world,event.to.x,groundY,event.to.z,position).applyMatrix4(effectInverse.copy(effectMatrix).invert()).y;
-        effects.fire({kind:event.projectile??MILITARY_ART[event.kind]?.projectile??'tracer',from:local?event.localFrom:event.from,to:local?event.localTo:event.to,duration:event.duration,arcHeight:event.arcHeight,
+        let from=local?event.localFrom:event.from;const firingPose=poses.get(event.unitId);
+        if(firingPose&&MILITARY_WEAPONS[firingPose.kind].fixed&&(!world.surface||local)){
+          const shotSequence=event.shotSequence??Math.max(0,(firingPose.source.shotSequence??1)-1);
+          if(world.surface){
+            renderMuzzle.copy(getMilitaryMuzzle({...firingPose,x:0,y:0,z:0,shotSequence}));
+            rigidSurfacePoseMatrix(world,firingPose.x,firingPose.y,firingPose.z,chartHeadingForSurface(world,firingPose.x,firingPose.z,0),surfaceMatrix);renderMuzzle.applyMatrix4(surfaceMatrix);
+            if(local)renderMuzzle.applyMatrix4(effectInverse);
+          }else renderMuzzle.copy(getMilitaryMuzzle({...firingPose,shotSequence}));
+          // Keep the flash at the visible barrel while the authoritative hit
+          // position and flight timing remain unchanged.
+          from=renderMuzzle;
+        }
+        effects.fire({kind:event.projectile??MILITARY_ART[event.kind]?.projectile??'tracer',from,to:local?event.localTo:event.to,duration:event.duration,arcHeight:event.arcHeight,
           ...(local?{transform:effectMatrix}:{}),groundY,surface:event.surface??'grass'});
       }else if(event.type==='destroyed'&&finitePoint(event.position)){
         const p=event.position;if(world.surface)rigidSurfacePoseMatrix(world,p.x,p.y,p.z,chartHeadingForSurface(world,p.x,p.z,0),effectMatrix);

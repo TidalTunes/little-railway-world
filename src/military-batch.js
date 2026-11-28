@@ -44,7 +44,7 @@ function silhouette(parent,kind,palette){
   }
   const muzzle=new THREE.Object3D();muzzle.position.fromArray(spec.fixed?spec.muzzle:spec.muzzle.map((v,i)=>v-spec.pitchPivot[i]));(spec.fixed?body:pitchGroups[0]).add(muzzle);if(spec.fixed)muzzle.rotation.y=spec.toeIn??0;
   return {root,muzzle,pose({time=0,attack=0,moving=0,sprinting=false,aimYaw=0,elevation=0}={}){
-    body.position.z=attack>.18?-.08*Math.sin(Math.PI*(attack-.18)/.82):0;
+    body.position.z=kind!=='helicopter'&&attack>.18?-.08*Math.sin(Math.PI*(attack-.18)/.82):0;
     body.position.y=kind==='helicopter'?0:Math.abs(Math.sin(time*Math.PI*2))*.018*moving;
     for(const aim of aimGroups)aim.rotation.y=aimYaw;for(const pitch of pitchGroups)pitch.rotation.x=-elevation;
     legs.forEach((leg,i)=>{leg.rotation.x=Math.sin(time*Math.PI*2+i*Math.PI)*(sprinting?.64:.29)*moving;});
@@ -219,7 +219,11 @@ export function createMilitaryBatch(parent,{capacity=2048,world}={}){
   }
   function setColor(id,team){const unit=lookup.get(id);if(disposed||!unit)return false;unit.colors=shades(team);unit.team=team;dirty=true;return true;}
   function attack(id){
-    const unit=lookup.get(id);if(disposed||!unit)return null;unit.attackStart=time.value-MILITARY_ART[unit.kind].attackDuration*.18;
+    const unit=lookup.get(id);if(disposed||!unit)return null;
+    // Machine-gun flashes live in the effect pool. A burst must not restart
+    // the aircraft animation or upload an otherwise unchanged instance.
+    if(unit.kind==='helicopter')return {duration:MILITARY_ART[unit.kind].attackDuration,fireDelay:0,projectile:MILITARY_ART[unit.kind].projectile};
+    unit.attackStart=time.value-MILITARY_ART[unit.kind].attackDuration*.18;
     if(unit.batch){const attr=unit.batch.mesh.geometry.attributes.militaryState;attr.setZ(unit.slot,unit.attackStart);attr.needsUpdate=true;uploads++;}
     return {duration:MILITARY_ART[unit.kind].attackDuration,fireDelay:0,projectile:MILITARY_ART[unit.kind].projectile};
   }

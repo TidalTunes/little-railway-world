@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {Group,Vector3} from 'three';
 import {createTpsRangeWorld} from '../src/tps-range-world.js';
 import {generateWorld,worldSurface} from '../src/world-model.js';
-import {surfacePoint} from '../src/world-surface.js';
+import {surfaceCoordinates,surfaceDistance,surfacePoint} from '../src/world-surface.js';
 import {createMilitarySimulation} from '../src/military-simulation.js';
 import {createMilitaryTrajectory} from '../src/military-trajectory.js';
 
@@ -13,7 +13,7 @@ const near=(a,b,tolerance=1e-5)=>assert.ok(Math.abs(a-b)<=tolerance,`${a} differ
 function fixture(surface){
   const world=surface?{...source,surface}:source,sim=createMilitarySimulation(world),parent=new Group(),guide=createMilitaryTrajectory(parent,world),unit=sim.units.find(u=>u.id==='range-artillery');
   sim.possess('teal',unit.id);
-  for(let i=0;i<100;i++){sim.setDirectControl('teal',{aimYaw:0,aimAt:{x:unit.x,y:0,z:20}});sim.update(.05);}
+  for(let i=0;i<100;i++){sim.setDirectControl('teal',{aimYaw:0,aimAt:{x:unit.x,y:0,z:unit.z+28}});sim.update(.05);}
   const preview=sim.aimPreview('teal'),arc=guide.root.children.find(child=>child.isLine),ring=guide.root.children.find(child=>child.isMesh);
   return{world,sim,parent,guide,unit,preview,arc,ring,dispose(){guide.dispose();sim.dispose();}};
 }
@@ -66,5 +66,20 @@ test('disposing the aiming guide detaches it and releases each owned geometry an
   const f=fixture(),resources=f.guide.root.children.flatMap(child=>[child.geometry,child.material]),counts=new Map(resources.map(resource=>[resource,0]));
   for(const resource of resources)resource.addEventListener('dispose',()=>counts.set(resource,counts.get(resource)+1));
   f.guide.update(f.unit,f.preview,true);f.dispose();
-  assert.equal(f.guide.root.parent,null);assert.equal(f.parent.children.length,0);assert.equal(resources.length,4);assert.ok([...counts.values()].every(count=>count===1));
+  assert.equal(f.guide.root.parent,null);assert.equal(f.parent.children.length,0);assert.equal(resources.length,6);assert.ok([...counts.values()].every(count=>count===1));
+});
+
+for(const [name,surface] of [['flat',undefined],['globe',globe]])test(`the ${name} range circle follows the ground at the actual weapon limit and caches stationary updates`,()=>{
+  const f=fixture(surface);
+  try{
+    const preview={...f.preview,range:50};f.guide.update(f.unit,preview,true);
+    const range=f.guide.root.getObjectByName('artillery-range'),positions=range.geometry.attributes.position;
+    assert.equal(range.visible,true);assert.equal(positions.count,258);
+    for(let i=1;i<positions.count;i+=2){
+      const physical=new Vector3().fromBufferAttribute(positions,i),chart=surface?surfaceCoordinates(f.world,physical):{x:physical.x,z:physical.z,elevation:physical.y};
+      near(surfaceDistance(f.world,f.unit,chart),50,1e-4);near(chart.elevation,worldSurface(f.world,chart.x,chart.z).height+.08,1e-4);
+    }
+    const version=positions.version;f.guide.update(f.unit,preview,true);assert.equal(positions.version,version,'stationary aiming does not rebuild the range geometry');
+    f.guide.update({...f.unit,x:f.unit.x+.2},preview,true);assert.equal(positions.version,version+1);
+  }finally{f.dispose();}
 });

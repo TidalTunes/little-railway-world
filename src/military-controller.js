@@ -101,7 +101,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
     if(!aimCamera)return null;
     aimNdc.set(cursor?.x??0,cursor?.y??0);raycaster.setFromCamera(aimNdc,aimCamera);parent.updateWorldMatrix(true,false);
     raycaster.ray.applyMatrix4(inverse.copy(parent.matrixWorld).invert());
-    const aim=pickAim({ray:raycaster.ray,unit,units:simulation.units,placements:getPlacements(),range:MILITARY_RULES[unit.kind].range});
+    const aim=pickAim({ray:raycaster.ray,unit,units:simulation.units,placements:getPlacements(),range:MILITARY_RULES[unit.kind].range,groundBeyondRange:unit.kind==='artillery'});
     Object.assign(canvas.dataset,{aimHit:aim.hit,aimUnit:aim.unitId??'',aimX:aim.point.x.toFixed(3),aimY:aim.point.y.toFixed(3),aimZ:aim.point.z.toFixed(3)});
     return aim.point;
   }

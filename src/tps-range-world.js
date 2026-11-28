@@ -5,7 +5,7 @@ const FRAME=[[-90,-100],[90,-100],[90,100],[-90,100]];
 const COAST=[[-84,-73],[-76,-93],[-28,-95],[24,-92],[76,-93],[84,-70],
   [84,52],[76,86],[38,93],[-22,92],[-76,87],[-84,56]];
 const LANES=[{kind:'soldier',x:-54,distances:[25,45]},{kind:'tank',x:-18,distances:[25,85]},
-  {kind:'artillery',x:18,distances:[50,95]},{kind:'helicopter',x:54,distances:[30,60]}];
+  {kind:'artillery',x:18,distances:[22,44]},{kind:'helicopter',x:54,distances:[30,60]}];
 
 /** A small repeatable firing range. All four forms share ordinary world
  * terrain and collision, with no builders or background battles to interfere. */

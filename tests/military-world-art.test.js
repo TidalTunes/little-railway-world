@@ -154,7 +154,7 @@ test('moving 144 globe avatars preserves weapon elevation when a new vehicle joi
 });
 
 
-test('world rendering forwards sprint changes and keeps helicopter firing on the fixed body axis',t=>{
+test('world rendering forwards sprint changes without snapping the airframe for helicopter shots',t=>{
   const{art,camera}=fixture(t),soldier=unit('runner','soldier',{moving:true}),heli=unit('gunship','helicopter',{y:5,z:-3,pitch:.2});
   const simulation={units:[soldier,heli],membershipRevision:1};art.update(.02,{simulation,camera,walkingWeight:1});
   soldier.sprinting=true;art.update(.02,{simulation,camera,walkingWeight:1});
@@ -162,6 +162,43 @@ test('world rendering forwards sprint changes and keeps helicopter firing on the
   heli.heading=.4;heli.pitch=.7;heli.roll=-.15;heli.shotSequence=1;
   const forward=getMilitaryForward(heli),from=getMilitaryMuzzle(heli),event={type:'shot',unitId:heli.id,kind:'helicopter',shotSequence:1,forward,from,to:{x:from.x+forward.x*20,y:from.y+forward.y*20,z:from.z+forward.z*20},projectile:'tracer',duration:.1};
   art.update(.02,{simulation,camera,walkingWeight:1,events:[event]});const pose=art.poseFor(heli.id);
-  assert.equal(pose.heading,heli.heading);assert.equal(pose.pitch,heli.pitch);assert.equal(pose.roll,heli.roll);
+  assert.ok(pose.heading>0&&pose.heading<heli.heading);assert.ok(pose.pitch>.2&&pose.pitch<heli.pitch);assert.ok(pose.roll<0&&pose.roll>heli.roll);
   assert.equal(pose.aimYaw,0);assert.equal(pose.elevation,0);assert.equal(pose.shotSequence,1);
+});
+
+
+test('sustained alternating helicopter fire preserves smooth poses and visible muzzle origins',t=>{
+  const{art,camera}=fixture(t),heli=unit('h','helicopter',{y:5,heading:0,pitch:0,roll:0,shotSequence:0});
+  const simulation={units:[heli],membershipRevision:1};art.update(0,{simulation,camera,walkingWeight:1});
+  const muzzleEffect=art.root.getObjectByName('military-flashes');
+  for(let i=0;i<8;i++){
+    const before={...art.poseFor('h')};heli.x+=.1;heli.heading+=.1;heli.pitch+=.02;heli.roll-=.01;heli.shotSequence=i+1;
+    const from=getMilitaryMuzzle({...heli,shotSequence:i}),forward=getMilitaryForward({...heli,shotSequence:i});
+    // Advance interpolation first, then emit at zero dt so muzzle position
+    // can be measured exactly at the beginning of this single visual shot.
+    art.update(.075,{simulation,camera,walkingWeight:1});const expected={...art.poseFor('h')};
+    art.update(0,{simulation,camera,walkingWeight:1,events:[{type:'shot',unitId:'h',kind:'helicopter',projectile:'tracer',shotSequence:i,forward,from,to:{x:from.x+forward.x*10,y:from.y+forward.y*10,z:from.z+forward.z*10},duration:.06}]});
+    const pose=art.poseFor('h');for(const key of['x','y','z','heading','pitch','roll'])assert.equal(pose[key],expected[key],`shot does not snap ${key}`);
+    assert.ok(pose.heading>before.heading&&pose.heading<heli.heading);
+    const visibleMuzzle=new THREE.Vector3().copy(getMilitaryMuzzle({...pose,shotSequence:i}));
+    assert.ok(Array.from({length:muzzleEffect.count},(_,index)=>matrixPosition(muzzleEffect,index)).some(position=>position.distanceTo(visibleMuzzle)<1e-6),'flash starts at the alternating rendered muzzle');
+  }
+});
+
+test('globe helicopter flashes follow the smoothed fixed muzzle without moving the authoritative impact',async t=>{
+  const {surfaceOffset,rigidSurfacePoseMatrix,chartHeadingForSurface}=await import('../src/world-surface.js');
+  const globe={...world,surface:{type:'sphere',radius:1600,complete:true,origin:{longitude:0,latitude:0},projection:{type:'equirectangular',radius:1600,centralLongitude:0,centralLatitude:0}}};
+  const art=createMilitaryWorldArt(new THREE.Group(),new THREE.Group(),globe,{capacity:4});t.after(()=>art.dispose());
+  const heli=unit('h','helicopter',{x:1600*Math.PI/2,y:5,z:-1600*Math.PI/3,heading:.2,pitch:.1,roll:0,shotSequence:0}),simulation={units:[heli],membershipRevision:1};
+  art.update(0,{simulation});const moved=surfaceOffset(globe,heli.x,heli.z,.8,.6);heli.x=moved.x;heli.z=moved.z;heli.heading=.45;heli.pitch=.3;heli.roll=-.1;heli.shotSequence=2;
+  art.update(.02,{simulation});const pose={...art.poseFor('h')},localFrom=getMilitaryMuzzle({...heli,x:0,y:0,z:0,shotSequence:1}),localTo={x:10,y:-3,z:15};
+  const to={...surfaceOffset(globe,heli.x,heli.z,10,15),y:2},origin={x:heli.x,y:heli.y,z:heli.z};
+  const event={type:'shot',unitId:'h',kind:'helicopter',projectile:'tracer',shotSequence:1,from:{...heli},to,forward:getMilitaryForward({...heli,shotSequence:1}),surfaceOrigin:origin,localFrom,localTo,duration:.1};
+  art.update(0,{simulation,events:[event]});
+  const frame=rigidSurfacePoseMatrix(globe,pose.x,pose.y,pose.z,chartHeadingForSurface(globe,pose.x,pose.z,0));
+  const expected=new THREE.Vector3().copy(getMilitaryMuzzle({...pose,x:0,y:0,z:0,shotSequence:1})).applyMatrix4(frame);
+  const flashes=art.root.getObjectByName('military-flashes');assert.ok(flashes.count>0);assert.ok(matrixPosition(flashes).distanceTo(expected)<1e-4);
+  assert.equal(art.poseFor('h').heading,pose.heading);assert.equal(art.poseFor('h').pitch,pose.pitch);
+  art.update(.11,{simulation});const impact=art.stats.effects.lastImpact;
+  assert.equal(impact.x,localTo.x);assert.equal(impact.y,localTo.y);assert.equal(impact.z,localTo.z);
 });

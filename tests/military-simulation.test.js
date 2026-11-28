@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMilitarySimulation,MILITARY_RULES,getMilitarySpawnZone} from '../src/military-simulation.js';
 import {createMilitaryNavigation} from '../src/military-navigation.js';
-import {MILITARY_MOTION,MILITARY_WEAPONS,militaryAngle,getMilitaryMuzzle,getMilitaryForward} from '../src/military-kinematics.js';
+import {MILITARY_MOTION,MILITARY_WEAPONS,ARTILLERY_BALLISTICS,militaryAngle,getMilitaryMuzzle,getMilitaryForward} from '../src/military-kinematics.js';
 
 function wallet(resources=100,food=100){return{logs:resources,food,spendResources(n){if(this.logs<n)return{ok:false};this.logs-=n;return{ok:true};},spendFood(n){if(this.food<n)return{ok:false};this.food-=n;return{ok:true};},addLogs(n){this.logs+=n;return{ok:true};}};}
 function fixture(options={}){
@@ -189,16 +189,16 @@ test('limited helicopter and artillery mounts turn their chassis to engage targe
   }
 });
 
-test('shots launch from their canonical muzzle along the barrel and artillery takes a high arc',()=>{
+test('shots launch from their canonical muzzle along the barrel and artillery follows gravity',()=>{
   for(const kind of ['soldier','tank','artillery','helicopter']){
-    const f=fixture(),unit=pose(f.simulation.buy('teal',kind).unit,0,0,kind==='helicopter'?5:0),target=pose(f.simulation.buy('coral','tank').unit,0,kind==='soldier'?7:11);
+    const f=fixture(),unit=pose(f.simulation.buy('teal',kind).unit,0,0,kind==='helicopter'?5:0),target=pose(f.simulation.buy('coral','tank').unit,0,kind==='soldier'?7:kind==='artillery'?35:11);
     unit.heading=0;target.nextShotAt=999;let shot=null;
     for(let i=0;i<120&&!shot;i++){f.simulation.update(.05);shot=f.simulation.drainEvents().find(e=>e.type==='shot'&&e.unitId===unit.id);}
     assert.ok(shot,kind);const firedPose={...unit,shotSequence:unit.shotSequence-1},muzzle=getMilitaryMuzzle(firedPose),forward=getMilitaryForward(firedPose);
     assert.ok(Math.hypot(shot.from.x-muzzle.x,shot.from.y-muzzle.y,shot.from.z-muzzle.z)<1e-8);
     const launch={x:shot.to.x-shot.from.x,y:shot.to.y-shot.from.y+4*shot.arcHeight,z:shot.to.z-shot.from.z},length=Math.hypot(launch.x,launch.y,launch.z);
     assert.ok((launch.x*forward.x+launch.y*forward.y+launch.z*forward.z)/length>.999999,'trajectory initially follows visible barrel');
-    if(kind==='artillery'){assert.ok(shot.arcHeight>2.5);assert.ok(forward.y>.6);assert.equal(shot.duration,1.4);}else assert.equal(shot.arcHeight,0);
+    if(kind==='artillery'){assert.ok(shot.arcHeight>.5);assert.ok(forward.y>0);assert.ok(Math.abs(shot.arcHeight-ARTILLERY_BALLISTICS.gravity*shot.duration**2/8)<1e-10);}else assert.equal(shot.arcHeight,0);
   }
 });
 

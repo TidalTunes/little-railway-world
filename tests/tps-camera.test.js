@@ -37,9 +37,18 @@ test('shot recoil is bounded, single-triggered, settles and respects reduced mot
   unit.shotSequence=2;assert.equal(camera.update(unit,0,{},true).recoil,0);assert.equal(camera.update(unit,0).recoil,0);
 });
 
-test('overhead artillery camera remains finite and looks at the range rather than beneath the gun',t=>{
+test('overhead artillery camera is compact and tilted while retaining near and far firing points',t=>{
   const world={outline:[[-100,-100],[100,-100],[100,100],[-100,100]],mountains:[],rivers:[],lines:[],stations:[],placements:[],river:{points:[],width:0,y:-1.2}};
   const walker=createWalkingPlayer(new Group(),world);t.after(()=>walker.dispose());const unit={id:'art',kind:'artillery',x:0,y:0,z:0,heading:0};
   walker.followUnit(unit,0);walker.followUnit(unit,1/60,{aimPressed:true});for(let i=0;i<120;i++)walker.followUnit(unit,1/60,{});
-  assert.ok(walker.camera.position.y>90);assert.ok(walker.camera.getWorldDirection(new Vector3()).y<-.95);assert.ok(walker.cameraTarget.z>45);assert.equal(walker.overhead,true);
+  assert.ok(walker.camera.position.y>50&&walker.camera.position.y<56);
+  const direction=walker.camera.getWorldDirection(new Vector3());assert.ok(direction.y<-.90&&direction.y>-.96);
+  assert.ok(walker.cameraTarget.z>17&&walker.cameraTarget.z<19);assert.equal(walker.overhead,true);
+  for(const z of [10,50]){const screen=new Vector3(0,0,z).project(walker.camera);assert.ok(Math.abs(screen.y)<1,`range point ${z} fits in the targeting view`);}
+});
+
+test('sustained helicopter gunfire leaves the camera stable while keeping its aiming transition',()=>{
+  const camera=createTpsCameraState(),unit={...soldier,kind:'helicopter'};camera.update(unit,0);
+  for(let i=0;i<120;i++){unit.shotSequence++;const pose=camera.update(unit,1/60,{fire:true});assert.equal(pose.recoil,0);assert.equal(Math.abs(pose.yawKick),0);}
+  assert.ok(camera.blend>.37&&camera.blend<.39);
 });

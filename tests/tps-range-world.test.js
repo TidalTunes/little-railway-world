@@ -29,7 +29,7 @@ test('four clear lanes provide unobstructed near and long-range targets within e
   const targets=training.units.filter(unit=>unit.target);
   assert.deepEqual(friendly.map(unit=>unit.kind),['soldier','tank','artillery','helicopter']);
   assert.equal(targets.length,8);
-  const distances={soldier:[25,45],tank:[25,85],artillery:[50,95],helicopter:[30,60]};
+  const distances={soldier:[25,45],tank:[25,85],artillery:[22,44],helicopter:[30,60]};
   const nav=createMilitaryNavigation(world,{surfaceAt:(x,z)=>worldSurface(world,x,z),getPlacements:()=>[starterHouse,...world.gameplay.guaranteedTrees]});
   for(const unit of friendly){
     const spec=MILITARY_RULES[unit.kind];

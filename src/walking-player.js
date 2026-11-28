@@ -12,7 +12,7 @@ import {surfacePoint,surfaceNormal,surfaceFrame,surfaceOffset,surfaceDisplacemen
 export const WALKING=Object.freeze({height:PERSON_HEIGHT,radius:PERSON_RADIUS,speed:2.65,sprintSpeed:4.6,jumpSpeed:4.05,gravity:11.5,
   stepHeight:.32,maxSlope:.78,cameraDistance:2.85,cameraHeight:.50,spawnRailClearance:4.5,fov:54,near:.045,far:140});
 export {TPS_CAMERA} from './tps-camera.js';
-import {TPS_CAMERA,createTpsCameraState} from './tps-camera.js';
+import {TPS_CAMERA,ARTILLERY_OVERHEAD,createTpsCameraState} from './tps-camera.js';
 const tau=Math.PI*2,clamp=THREE.MathUtils.clamp;
 const physicsStep=1/120;
 const swingDuration=TRAVELLER_SWING_DURATION;
@@ -205,8 +205,9 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
       target.copy(camera.position).addScaledVector(viewDirection,distance+8);
     }
     if(profile?.top>0.00001){
-      topTarget.copy(cameraPivot).addScaledVector(rightVector,Math.sin(orbit)*48).addScaledVector(forwardVector,Math.cos(orbit)*48);
-      topPosition.copy(topTarget).addScaledVector(up,92).addScaledVector(rightVector,-Math.sin(orbit)*8).addScaledVector(forwardVector,-Math.cos(orbit)*8);
+      const overhead=ARTILLERY_OVERHEAD;
+      topTarget.copy(cameraPivot).addScaledVector(rightVector,Math.sin(orbit)*overhead.ahead).addScaledVector(forwardVector,Math.cos(orbit)*overhead.ahead);
+      topPosition.copy(topTarget).addScaledVector(up,overhead.height).addScaledVector(rightVector,-Math.sin(orbit)*overhead.back).addScaledVector(forwardVector,-Math.cos(orbit)*overhead.back);
       camera.position.lerp(topPosition,profile.top);target.lerp(topTarget,profile.top);
     }
     const fov=profile?.fov??WALKING.fov,far=followKind?260:WALKING.far;if(Math.abs(camera.fov-fov)>1e-7||camera.far!==far){camera.fov=fov;camera.far=far;camera.updateProjectionMatrix();}

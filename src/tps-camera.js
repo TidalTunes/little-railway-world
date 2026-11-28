@@ -6,6 +6,7 @@ export const TPS_CAMERA=Object.freeze({
   helicopter:profile({distance:8,height:1.6,shoulder:1.5,pitch:.07},{distance:3.6,height:1.45,shoulder:.38,fov:32}),
 });
 const mix=(a,b,t)=>a+(b-a)*t;
+export const ARTILLERY_OVERHEAD=Object.freeze({ahead:18,height:52,back:18,fov:58});
 /** Camera effects stay cosmetic and frame-rate independent. Zero-dt render
  * refreshes can receive a new shot but never advance or reset a transition. */
 export function createTpsCameraState(){
@@ -15,7 +16,7 @@ export function createTpsCameraState(){
       if(reducedMotion!==undefined)motionReduced=!!reducedMotion;
       if(unit.id!==id){id=unit.id;kind=unit.kind;blend=top=fireHold=kick=0;overhead=false;sequence=unit.shotSequence??0;}
       if(input.aimPressed&&kind==='artillery')overhead=!overhead;
-      if((unit.shotSequence??0)!==sequence){sequence=unit.shotSequence??0;fireHold=.3;side=Math.sin(sequence*2.39996);kick=Math.min(.045,kick+({soldier:.007,tank:.026,artillery:.032,helicopter:.0025}[kind]??0));}
+      if((unit.shotSequence??0)!==sequence){sequence=unit.shotSequence??0;fireHold=.3;side=Math.sin(sequence*2.39996);kick=Math.min(.045,kick+({soldier:.007,tank:.026,artillery:.032,helicopter:0}[kind]??0));}
       if(dt>0){
         if(input.fire)fireHold=.3;else fireHold=Math.max(0,fireHold-dt);
         const target=kind==='artillery'?(fireHold>0?.35:0):input.aim?1:fireHold>0?.38:0;
@@ -23,7 +24,7 @@ export function createTpsCameraState(){
       }
       const p=TPS_CAMERA[kind]??TPS_CAMERA.soldier,a=p.aim;
       return{distance:mix(p.distance,a.distance,blend),height:mix(p.height,a.height,blend),shoulder:mix(p.shoulder,a.shoulder,blend),
-        fov:mix(mix(54,a.fov,blend),64,top),blend,top,overhead,recoil:motionReduced?0:kick,yawKick:motionReduced?0:kick*side*.28};
+        fov:mix(mix(54,a.fov,blend),ARTILLERY_OVERHEAD.fov,top),blend,top,overhead,recoil:motionReduced?0:kick,yawKick:motionReduced?0:kick*side*.28};
     },
     get overhead(){return overhead;},get blend(){return blend;},
     leave(){overhead=false;},

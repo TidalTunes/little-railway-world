@@ -5,12 +5,12 @@ import {createMilitarySpatial} from './military-spatial.js';
 import {createMatchState} from './match-state.js';
 import {createMilitaryNavigation} from './military-navigation.js';
 import {walkingPlacementShapes,walkingRayDistance} from './walking-collision.js';
-import {MILITARY_WEAPONS,MILITARY_MOTION,militaryAngle,militaryApproach,militaryTurn,getMilitaryMuzzle,getMilitaryForward,getMilitaryLocalDirection} from './military-kinematics.js';
+import {MILITARY_WEAPONS,MILITARY_MOTION,ARTILLERY_BALLISTICS,solveArtilleryFlight,militaryAngle,militaryApproach,militaryTurn,getMilitaryMuzzle,getMilitaryForward,getMilitaryLocalDirection} from './military-kinematics.js';
 
 const unitRules={
   soldier:{name:'Infantry',resources:1,food:1,health:6,attack:.5,range:55,speed:2.4,interval:.45,accuracy:.76,airAccuracy:.20,splash:0,radius:.24,height:.65,projectile:'tracer',projectileSpeed:180,spread:.012,aimSpread:.0025},
   tank:{name:'Tank',resources:20,food:0,health:28,attack:5,range:110,minRange:4.5,speed:6,interval:1.8,accuracy:.97,airAccuracy:.72,splash:1.6,radius:1.35,height:1.1,projectile:'shell'},
-  artillery:{name:'Artillery',resources:20,food:0,health:12,attack:8,range:130,minRange:3,speed:1.35,interval:3.5,accuracy:.82,airAccuracy:.08,splash:3.8,radius:1.35,height:.9,projectile:'arc'},
+  artillery:{name:'Artillery',resources:20,food:0,health:12,attack:8,range:50,minRange:10,speed:1.35,interval:3.5,accuracy:.82,airAccuracy:.08,splash:3.8,radius:1.35,height:.9,projectile:'arc'},
   helicopter:{name:'Helicopter',resources:20,food:0,health:18,attack:.35,range:75,speed:12,interval:.075,accuracy:.9,airAccuracy:.9,splash:0,radius:.9,height:.9,projectile:'tracer',projectileSpeed:220},
 };
 export const MILITARY_RULES=Object.freeze({step:1/20,maxUnits:2048,maxPerOwner:160,hoverHeight:5,spawnWidth:7,shieldMultiplier:.5,botAttackDelay:45,
@@ -163,6 +163,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     if(aimAt&&unit.kind==='artillery'&&distance(unit,aimAt)>unitRules.artillery.range){const d=delta(unit,aimAt),length=Math.hypot(d.x,d.z),point=offset(unit,d.x/length*unitRules.artillery.range,d.z/length*unitRules.artillery.range);aimAt={...point,y:surfaceAt(point.x,point.z).height};}
     return aimAt;
   }
+  function outsideArtilleryRange(unit,input){return unit.kind==='artillery'&&input.aimAt&&distance(unit,input.aimAt)>unitRules.artillery.range+1e-6;}
   function spreadForward(forward,angle){
     if(!angle)return forward;
     const azimuth=random()*Math.PI*2,radius=Math.sqrt(random())*Math.tan(angle),flat=Math.max(.0001,Math.hypot(forward.x,forward.z));
@@ -190,8 +191,8 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     if(solution&&unit.kind!=='artillery'&&!weapon.fixed)travel=Math.min(travel,Math.hypot(solution.to.x-muzzle.x,solution.to.y-muzzle.y,solution.to.z-muzzle.z));
     if(unit.kind!=='artillery')({target,travel}=directHit(unit,muzzle,forward,travel));
     let horizontal=travel*flat;
-    if(unit.kind==='artillery'){horizontal=Math.min(spec.range,solution?Math.hypot(solution.to.x-muzzle.x,solution.to.z-muzzle.z):spec.range);arcHeight=solution?.arcHeight??Math.max(0,forward.y/flat*horizontal/4);}
-    const valid=(solution?.valid??true)&&(!aimAt||distance(unit,aimAt)>=(spec.minRange??0))&&(unit.kind!=='artillery'||horizontal>=(spec.minRange??0));
+    if(unit.kind==='artillery'){horizontal=Math.min(spec.range,solution?Math.hypot(solution.to.x-muzzle.x,solution.to.z-muzzle.z):spec.range);const duration=horizontal/(ARTILLERY_BALLISTICS.muzzleSpeed*flat);arcHeight=ARTILLERY_BALLISTICS.gravity*duration*duration/8;}
+    const valid=(solution?.valid??true)&&!outsideArtilleryRange(unit,input)&&(!aimAt||distance(unit,aimAt)>=(spec.minRange??0));
     return{aimAt,solution,target,valid,shot:{arcHeight,forward,to:{x:muzzle.x+forward.x/flat*horizontal,z:muzzle.z+forward.z/flat*horizontal}}};
   }
   function manualAim(unit,input,dt){
@@ -211,14 +212,14 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const yaw=solution?.yaw??militaryAngle(input.aimYaw-unit.heading),elevation=solution?.elevation??requestedElevation;
     unit.aimYaw=militaryTurn(unit.aimYaw,clamp(yaw,-weapon.yawLimit,weapon.yawLimit),weapon.yawRate*dt);
     unit.elevation=militaryApproach(unit.elevation,clamp(elevation,weapon.minElevation,weapon.maxElevation),weapon.elevationRate*dt);
-    if(solution?.valid===false||aimAt&&distance(unit,aimAt)<(unitRules[unit.kind].minRange??0)){unit.triggerQueuedUntil=0;return;}
+    if(solution?.valid===false||outsideArtilleryRange(unit,input)||aimAt&&distance(unit,aimAt)<(unitRules[unit.kind].minRange??0)){unit.triggerQueuedUntil=0;return;}
     if(!trigger||elapsed<unit.nextShotAt||Math.abs(militaryAngle(yaw-unit.aimYaw))>weapon.tolerance||Math.abs(elevation-unit.elevation)>weapon.tolerance)return;
     const plan=manualShot(unit,input,{spread:true});if(plan.valid)shoot(unit,plan.target,plan.shot,true);else unit.triggerQueuedUntil=0;
   }
   function aimPreview(playerId){
     const unit=controlledUnit(playerId);if(!unit||unit.hp<=0)return null;
     const input=directInputs.get(playerId)??{aimYaw:unit.heading,aimPitch:0},plan=manualShot(unit,input),path=shotTrajectory(unit,plan.shot,true);
-    return{from:{...path.from},to:{...path.to},localFrom:{...path.localFrom},localTo:{...path.localTo},arcHeight:path.arcHeight,splash:unitRules[unit.kind].splash,valid:plan.valid&&!path.blocked,aimAt:plan.aimAt?{...plan.aimAt}:null};
+    const spec=unitRules[unit.kind];return{from:{...path.from},to:{...path.to},localFrom:{...path.localFrom},localTo:{...path.localTo},arcHeight:path.arcHeight,duration:path.duration,splash:spec.splash,range:spec.range,minRange:spec.minRange??0,valid:plan.valid&&!path.blocked,aimAt:plan.aimAt?{...plan.aimAt}:null};
   }
   function command(ownerId,ids,order){
     if(disposed||!Array.isArray(ids)||!['move','attack','stop'].includes(order?.type))return{ok:false,code:'invalid-order'};
@@ -251,8 +252,9 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     // Solve the yaw/elevation pivots directly. Iterating from the current
     // barrel pose is unstable when a close target sits beside an offset pod.
     const pose={kind:unit.kind,x:0,y:0,z:0,heading:unit.heading,pitch:unit.pitch,roll:unit.roll};
-    let yaw=0,elevation=weapon.restElevation,arcHeight=unit.kind==='artillery'?distance(unit,target)*.38:0,reachable=true;
-    for(let i=0;i<(unit.kind==='artillery'?3:1);i++){
+    const iterations=unit.kind==='artillery'?12:1;
+    let yaw=0,elevation=weapon.restElevation,arcHeight=unit.kind==='artillery'?solveArtilleryFlight(Math.hypot(to.x,to.z),to.y).arcHeight:0,reachable=true,ballisticValid=true;
+    for(let i=0;i<iterations;i++){
       // All canonical body pivots lie on the Y axis, so heading leaves that
       // point unchanged. Undo body lean around it before solving the mount.
       const local=getMilitaryLocalDirection(unit,{x:to.x,y:to.y+4*arcHeight-weapon.bodyPivot[1],z:to.z});local.y+=weapon.bodyPivot[1];
@@ -262,9 +264,9 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
       const forward=x*Math.sin(yaw)+z*Math.cos(yaw)-(weapon.pitchPivot[2]-weapon.yawPivot[2]),vertical=y-(weapon.pitchPivot[1]-weapon.yawPivot[1]);
       const offset=weapon.muzzle[1]-weapon.pitchPivot[1],length=Math.hypot(forward,vertical);
       elevation=Math.atan2(vertical,forward)-Math.asin(clamp(offset/Math.max(length,1e-9),-1,1));
-      if(unit.kind==='artillery'&&i<2){pose.aimYaw=yaw;pose.elevation=elevation;const muzzle=getMilitaryMuzzle(pose);arcHeight=Math.hypot(to.x-muzzle.x,to.z-muzzle.z)*.38;}
+      if(unit.kind==='artillery'){pose.aimYaw=yaw;pose.elevation=elevation;const muzzle=getMilitaryMuzzle(pose),flight=solveArtilleryFlight(Math.hypot(to.x-muzzle.x,to.z-muzzle.z),to.y-muzzle.y);ballisticValid=flight.valid;if(i<iterations-1)arcHeight=flight.arcHeight;}
     }
-    return{yaw,elevation,arcHeight,to,valid:reachable&&elevation>=weapon.minElevation&&elevation<=weapon.maxElevation};
+    return{yaw,elevation,arcHeight,to,valid:reachable&&ballisticValid&&elevation>=weapon.minElevation&&elevation<=weapon.maxElevation};
   }
 
   function prepareShot(unit,target){
@@ -300,20 +302,33 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     return distance;
   }
   function shotTrajectory(unit,solution,manual=false){
-    const spec=unitRules[unit.kind],localFrom=getMilitaryMuzzle({...unit,x:0,y:0,z:0}),forward=solution.forward??getMilitaryForward(unit),horizontal=Math.hypot(solution.to.x-localFrom.x,solution.to.z-localFrom.z),flat=Math.max(.001,Math.hypot(forward.x,forward.z)),arcHeight=solution.arcHeight;
+    const spec=unitRules[unit.kind],localFrom=getMilitaryMuzzle({...unit,x:0,y:0,z:0}),forward=solution.forward??getMilitaryForward(unit),horizontal=Math.hypot(solution.to.x-localFrom.x,solution.to.z-localFrom.z),flat=Math.max(.001,Math.hypot(forward.x,forward.z)),artillery=unit.kind==='artillery';
+    let duration=artillery?horizontal/(ARTILLERY_BALLISTICS.muzzleSpeed*flat):undefined,arcHeight=artillery?ARTILLERY_BALLISTICS.gravity*duration*duration/8:solution.arcHeight;
     const localTo={x:localFrom.x+forward.x/flat*horizontal,y:localFrom.y+forward.y/flat*horizontal-4*arcHeight,z:localFrom.z+forward.z/flat*horizontal};
     let length=Math.hypot(localTo.x-localFrom.x,localTo.y-localFrom.y,localTo.z-localFrom.z),blocked=false;
     if(manual&&unit.kind!=='artillery'){
       const allowed=shotObstruction(unit,localFrom,forward,length);
       if(allowed<length-.0001){localTo.x=localFrom.x+forward.x*allowed;localTo.y=localFrom.y+forward.y*allowed;localTo.z=localFrom.z+forward.z*allowed;blocked=true;length=allowed;}
     }
-    const from=chartPoint(unit,localFrom),to=chartPoint(unit,localTo),duration=spec.projectileSpeed?Math.max(.025,length/spec.projectileSpeed):{shell:.7,arc:1.4,rocket:.8}[spec.projectile]??.3;
+    if(artillery){
+      // Trace the same parabola shown by the preview/effect against simple
+      // scenery bodies and terrain. Truncating time also truncates its drop,
+      // so a shell hitting cover still obeys the original launch velocity.
+      const steps=Math.max(8,Math.ceil(horizontal/1.5)),endpoint={...localTo},originalArc=arcHeight;
+      const pointAt=t=>({x:localFrom.x+(endpoint.x-localFrom.x)*t,y:localFrom.y+(endpoint.y-localFrom.y)*t+4*originalArc*t*(1-t),z:localFrom.z+(endpoint.z-localFrom.z)*t});
+      let previous=localFrom;
+      for(let i=1;i<=steps;i++){
+        const next=pointAt(i/steps),dx=next.x-previous.x,dy=next.y-previous.y,dz=next.z-previous.z,segment=Math.hypot(dx,dy,dz),direction={x:dx/segment,y:dy/segment,z:dz/segment},allowed=shotObstruction(unit,previous,direction,segment);
+        if(allowed<segment-.0001){const fraction=Math.min(1,Math.max(.001/duration,((i-1)+allowed/segment)/steps));Object.assign(localTo,pointAt(fraction));duration*=fraction;arcHeight=ARTILLERY_BALLISTICS.gravity*duration*duration/8;blocked=true;break;}previous=next;
+      }
+    }
+    const from=chartPoint(unit,localFrom),to=chartPoint(unit,localTo);duration??=spec.projectileSpeed?Math.max(.025,length/spec.projectileSpeed):{shell:.7,rocket:.8}[spec.projectile]??.3;
     return{from,to,localFrom,localTo,forward,arcHeight,blocked,duration};
   }
   function shoot(unit,target,solution,manual=false){
     const spec=unitRules[unit.kind],path=shotTrajectory(unit,solution,manual),hit=!path.blocked&&(manual||unit.shotPlan.hit);if(path.blocked)target=null;
     projectiles.push({at:elapsed+path.duration,ownerId:unit.ownerId,kind:unit.kind,targetId:target?.id??null,position:path.to,hit,attack:spec.attack,splash:spec.splash});
-    event({type:'shot',unitId:unit.id,ownerId:unit.ownerId,kind:unit.kind,projectile:spec.projectile,hit,...path,
+    event({type:'shot',unitId:unit.id,ownerId:unit.ownerId,kind:unit.kind,projectile:spec.projectile,shotSequence:unit.shotSequence,hit,...path,
       surfaceOrigin:{x:unit.x,y:unit.y,z:unit.z},localForward:path.forward});stats.shots++;unit.shotSequence++;unit.lastShotAt=elapsed;unit.triggerQueuedUntil=0;
     unit.nextShotAt=(elapsed-unit.nextShotAt<spec.interval?unit.nextShotAt:elapsed)+spec.interval;unit.shotPlan=null;
   }
@@ -326,10 +341,13 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
       stats.hits+=hits;event({type:'impact',kind:shot.kind,position:shot.position,splash:shot.splash,hit:hits>0});
     }}
   function turnChassis(unit,target,dt){
+    const stabilized=unit.kind==='artillery'?getMilitaryForward(unit):null;
     const previous=unit.heading,remaining=Math.max(0,MILITARY_MOTION[unit.kind].turnRate*dt-(unit.turnSpent??0));unit.heading=militaryTurn(previous,target,remaining);
     const change=militaryAngle(unit.heading-previous);unit.turnVelocity+=change/dt;unit.turnSpent=(unit.turnSpent??0)+Math.abs(change);
-    // The independent weapon servo compensates during aim(). Its relative
-    // traverse must obey its own speed limit, even when the hull turns.
+    // Chassis movement is not an aim input. Counter-rotate the howitzer's
+    // mount before its intentional aiming servo moves; the hull carries the
+    // barrel only after physical traverse/elevation limits are reached.
+    if(stabilized){const weapon=MILITARY_WEAPONS.artillery,local=getMilitaryLocalDirection(unit,stabilized);unit.aimYaw=clamp(Math.atan2(local.x,local.z),-weapon.yawLimit,weapon.yawLimit);unit.elevation=clamp(Math.atan2(local.y,Math.hypot(local.x,local.z)),weapon.minElevation,weapon.maxElevation);}
   }
   function move(unit,goal,dt){const spec=unitRules[unit.kind],motion=MILITARY_MOTION[unit.kind],air=unit.kind==='helicopter';
     if(!unit.goal||distance(goal,unit.goal)>2.5){unit.goal={...goal};unit.path=[];unit.pathIndex=0;unit.nextRouteAt=Math.min(unit.nextRouteAt,elapsed);}
@@ -373,7 +391,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
       const plan=prepareShot(unit,target),solution=weaponSolution(unit,target,plan.offset);turnChassis(unit,unit.heading+solution.yaw,dt);unit.pitch=militaryApproach(unit.pitch,clamp(-solution.elevation,weapon.bodyMinPitch,weapon.bodyMaxPitch),weapon.bodyPitchRate*dt);
       const next=weaponSolution(unit,target,plan.offset);if(next.valid&&Math.abs(next.yaw)<weapon.tolerance&&Math.abs(next.elevation+unit.pitch)<weapon.tolerance&&elapsed>=unit.nextShotAt)shoot(unit,target,next);return;
     }
-    if(!target){unit.shotPlan=null;unit.aimYaw=militaryTurn(unit.aimYaw,0,weapon.yawRate*dt);unit.elevation=militaryApproach(unit.elevation,weapon.restElevation,weapon.elevationRate*dt);return;}
+    if(!target){unit.shotPlan=null;if(unit.kind==='artillery')return;unit.aimYaw=militaryTurn(unit.aimYaw,0,weapon.yawRate*dt);unit.elevation=militaryApproach(unit.elevation,weapon.restElevation,weapon.elevationRate*dt);return;}
     const plan=prepareShot(unit,target);let solution=weaponSolution(unit,target,plan.offset);
     // Infantry and rocket pods have a finite traverse. A stationary body
     // turns to help them; driving vehicles retain their movement heading.

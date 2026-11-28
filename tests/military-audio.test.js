@@ -15,14 +15,15 @@ class Target{
 }
 function contextFixture(){
   const sources=[],nodes=[];let context;
+  const parameter=(value=0)=>({value,automation:[],cancelAndHoldAtTime(at){this.automation.push({type:'hold',at});},setTargetAtTime(target,at,constant){this.value=target;this.automation.push({type:'target',target,at,constant});}});
   const node=()=>{const item={connected:[],disconnected:false,connect(to){this.connected.push(to);},disconnect(){this.disconnected=true;this.connected=[];}};nodes.push(item);return item;};
   context={state:'suspended',currentTime:0,resumes:0,suspends:0,closes:0,destination:{},
     createDynamicsCompressor(){return{...node(),threshold:{value:0},knee:{value:0},ratio:{value:0},attack:{value:0},release:{value:0}};},
-    createGain(){return{...node(),gain:{value:0}};},createStereoPanner(){return{...node(),pan:{value:0}};},
+    createGain(){return{...node(),gain:parameter()};},createStereoPanner(){return{...node(),pan:parameter()};},
     createBuffer(channels,length,sampleRate){assert.equal(channels,1);const samples=new Float32Array(length);return{length,sampleRate,duration:length/sampleRate,getChannelData:()=>samples};},
     createBufferSource(){const source={...node(),playbackRate:{value:1},started:false,stopped:false,onended:null,start(at){this.started=true;this.at=at;},stop(){this.stopped=true;this.onended?.();}};sources.push(source);return source;},
     resume(){this.state='running';this.resumes++;return Promise.resolve();},suspend(){this.state='suspended';this.suspends++;return Promise.resolve();},close(){this.state='closed';this.closes++;return Promise.resolve();},
-    advance(seconds){this.currentTime+=seconds;for(const source of sources)if(source.started&&!source.stopped&&source.at+source.buffer.duration/source.playbackRate.value<=this.currentTime){source.stopped=true;source.onended?.();}},
+    advance(seconds){this.currentTime+=seconds;for(const source of sources)if(source.started&&!source.stopped&&!source.loop&&source.at+source.buffer.duration/source.playbackRate.value<=this.currentTime){source.stopped=true;source.onended?.();}},
   };
   return{context,sources,nodes};
 }
@@ -40,7 +41,7 @@ test('original combat clips are deterministic, distinct, finite and cleanly boun
   const fingerprints=new Set();
   for(const kind of Object.keys(MILITARY_SOUND_DURATIONS)){
     const a=synthesizeMilitarySound(kind),b=synthesizeMilitarySound(kind),variant=synthesizeMilitarySound(kind,{variant:1});
-    assert.deepEqual(a,b);assert.notDeepEqual(a,variant);assert.equal(a.length,Math.ceil(MILITARY_SOUND_DURATIONS[kind]*24000));assert.equal(a[0],0);assert.equal(a.at(-1),0);
+    assert.deepEqual(a,b);assert.notDeepEqual(a,variant);assert.equal(a.length,Math.ceil(MILITARY_SOUND_DURATIONS[kind]*24000));if(kind!=='rotor'){assert.equal(a[0],0);assert.equal(a.at(-1),0);}
     let peak=0,energy=0,sum=0;for(const sample of a){assert.ok(Number.isFinite(sample));peak=Math.max(peak,Math.abs(sample));energy+=sample**2;sum+=sample;}
     assert.ok(peak>.1&&peak<=.821,`${kind} has an audible bounded transient`);assert.ok(Math.abs(sum/a.length)<.02);assert.ok(Math.sqrt(energy/a.length)>.025);fingerprints.add([...a.slice(100,110)].join(','));
   }
@@ -53,7 +54,7 @@ test('context unlock needs a trusted gesture; buffered sounds never replay from 
   f.window.dispatch('pointerdown');assert.equal(f.created,1);assert.equal(f.context.resumes,1);
   f.audio.update(.1,f.options);assert.equal(f.audio.stats.played,0,'unlock does not replay events dropped earlier');
   f.audio.update(.1,{...f.options,events:[f.shot()]});assert.equal(f.audio.stats.played,1);assert.equal(f.sources[0].started,true);
-  assert.equal(f.context.closes,0);assert.equal(f.audio.stats.buffers,1);assert.ok(f.audio.stats.bufferBytes<120000);
+  assert.equal(f.context.closes,0);assert.equal(f.audio.stats.buffers,1);assert.ok(f.audio.stats.bufferBytes<160000);
 });
 
 test('sounds use focus attenuation and stereo placement; offscreen overview audio stays quiet',()=>{
@@ -84,6 +85,15 @@ test('impact and destruction sounds follow outcome events rather than predicting
   assert.ok(f.sources.some(source=>source.buffer.duration===MILITARY_SOUND_DURATIONS.blast));assert.ok(f.sources.some(source=>source.buffer.duration===MILITARY_SOUND_DURATIONS.ricochet));
 });
 
+test('heavy impacts remain audible at the long-range targets without extending nearby bullet sounds',t=>{
+  const f=fixture(t);f.audio.unlock();
+  const camera=new PerspectiveCamera(60,1,.1,200);camera.position.set(0,2,0);camera.lookAt(0,1,95);camera.updateMatrixWorld(true);
+  const position={x:0,y:1,z:95};
+  f.audio.update(.1,{...f.options,camera,walkingWeight:1,events:[{type:'impact',kind:'artillery',position,time:1},{type:'impact',kind:'soldier',position,time:1}]});
+  assert.equal(f.audio.stats.played,1);assert.equal(f.audio.stats.culled,1);
+  assert.equal(f.sources[0].buffer.duration,MILITARY_SOUND_DURATIONS.impact);
+});
+
 test('helicopter volleys use short capped machinegun cracks while heavy impacts retain priority',t=>{
   const f=fixture(t);f.audio.unlock();
   for(let frame=0;frame<40;frame++){
@@ -112,10 +122,73 @@ test('pause, mute and tab hiding stop current voices and discard sounds until re
   f.audio.setMuted(false);await Promise.resolve();await Promise.resolve();f.audio.update(.1,f.options);assert.equal(f.audio.stats.played,2);
 });
 
-test('only two nearby visible helicopters can emit quiet rotor cues',t=>{
+test('only two nearby helicopters sustain rotor loops, then fade out on the map',t=>{
   const f=fixture(t);f.audio.unlock();const units=Array.from({length:150},(_,i)=>({id:`heli-${i}`,kind:'helicopter',hp:18,x:i<3?i*4:200+i,y:5,z:0}));
   f.audio.update(.5,{...f.options,walkingWeight:1,units});assert.equal(f.audio.stats.rotorVoices,2);assert.equal(f.audio.stats.played,2);
-  f.context.advance(.5);f.audio.update(.5,{...f.options,walkingWeight:0,mapBlend:1,units});assert.equal(f.audio.stats.rotorVoices,0);assert.equal(f.audio.stats.played,2,'the map does not hum with every distant helicopter');
+  assert.ok(f.sources.every(source=>source.loop&&source.loopStart===0&&source.loopEnd===source.buffer.duration));
+  const buffers=f.audio.stats.buffers,sources=f.sources.slice(),nodes=f.nodes.length;
+  for(let frame=0;frame<600;frame++){f.context.advance(1/60);f.audio.update(1/60,{...f.options,walkingWeight:1,units});}
+  assert.equal(f.audio.stats.rotorVoices,2);assert.deepEqual(f.sources,sources);assert.equal(f.nodes.length,nodes);assert.equal(f.audio.stats.buffers,buffers,'steady rotors never allocate fresh recordings or nodes');
+  f.audio.update(.1,{...f.options,walkingWeight:0,mapBlend:1,units});assert.equal(f.audio.stats.rotorVoices,2,'leaving ground view fades instead of cutting the loop');
+  assert.ok(sources.every(source=>source.connected[0].gain.value===0));
+  f.context.advance(.5);f.audio.update(.1,{...f.options,walkingWeight:0,mapBlend:1,units});assert.equal(f.audio.stats.rotorVoices,0);assert.equal(f.audio.stats.played,2,'the map does not hum with every distant helicopter');
+  assert.ok(sources.every(source=>source.stopped&&source.disconnected));
+});
+
+test('rotor recordings have a continuous periodic seam and no snippet-shaped volume dip',()=>{
+  for(const sampleRate of [8000,24000,48000])for(let variant=0;variant<3;variant++){
+    const samples=synthesizeMilitarySound('rotor',{sampleRate,variant});let maxStep=0;
+    for(let i=1;i<samples.length;i++)maxStep=Math.max(maxStep,Math.abs(samples[i]-samples[i-1]));
+    assert.ok(Math.abs(samples[0]-samples.at(-1))<=maxStep,'the wrap is no larger than an ordinary waveform step');
+    const energies=[];for(let start=0;start<samples.length;start+=Math.floor(sampleRate/10)){
+      let energy=0;const end=Math.min(samples.length,start+Math.floor(sampleRate/10));
+      for(let i=start;i<end;i++)energy+=samples[i]**2;energies.push(energy/(end-start));
+    }
+    assert.ok(Math.min(...energies)>.004,'every part of the loop carries rotor body');
+    assert.ok(Math.max(...energies)/Math.min(...energies)<2,'start/end segments do not fade in and out');
+  }
+});
+
+test('persistent rotor routing smoothly follows distance and stereo position through the shared limiter',t=>{
+  const f=fixture(t);f.audio.unlock();const unit={id:'nearby',kind:'helicopter',hp:18,x:-6,y:5,z:0};
+  f.audio.update(.1,{...f.options,walkingWeight:1,units:[unit]});
+  const source=f.sources[0],gain=source.connected[0],pan=gain.connected[0],compressor=pan.connected[0],master=compressor.connected[0];
+  assert.ok(gain.gain.value>0&&pan.pan.value<0);assert.equal(master.connected[0],f.context.destination);
+  assert.equal(master.gain.value,MILITARY_AUDIO_RULES.masterGain);const firstGain=gain.gain.value;
+  unit.x=20;f.context.advance(.1);f.audio.update(.1,{...f.options,walkingWeight:1,units:[unit]});
+  assert.equal(f.sources.length,1);assert.ok(pan.pan.value>0&&gain.gain.value<firstGain);
+  assert.ok(gain.gain.automation.filter(event=>event.type==='target').every(event=>event.constant>0));
+  assert.ok(pan.pan.automation.filter(event=>event.type==='target').every(event=>event.constant>0));
+  f.document.hidden=true;f.document.dispatch('visibilitychange');assert.equal(f.audio.stats.rotorVoices,0);assert.equal(source.stopped,true);assert.equal(source.disconnected,true);
+});
+
+test('the controlled nearby rotor stays steady when tight sights or camera rotation hide its aircraft',t=>{
+  const f=fixture(t);f.audio.unlock();const unit={id:'controlled-helicopter',kind:'helicopter',hp:18,x:0,y:5,z:0};
+  const camera=new PerspectiveCamera(35,1,.1,100);camera.position.set(0,7,-2);camera.lookAt(0,5,5);camera.updateMatrixWorld(true);
+  const options={...f.options,camera,walkingWeight:1,units:[unit]};f.audio.update(.1,options);
+  const source=f.sources[0],gain=source.connected[0],pan=gain.connected[0],initial=gain.gain.value;
+  assert.ok(initial>0);assert.equal(pan.pan.value,0);
+  camera.lookAt(0,7,-12);camera.updateMatrixWorld(true);
+  for(let frame=0;frame<120;frame++){f.context.advance(1/60);f.audio.update(1/60,options);}
+  assert.equal(f.sources.length,1);assert.equal(f.audio.stats.rotorVoices,1);assert.equal(source.stopped,false);
+  assert.equal(gain.gain.value,initial,'camera occlusion never attenuates the aircraft around the listener');assert.equal(pan.pan.value,0);
+});
+
+test('mute, pause and disposal release continuous rotor nodes immediately',t=>{
+  for(const action of ['mute','pause','dispose']){
+    const f=fixture(t),options={...f.options,walkingWeight:1,units:[{id:'nearby',kind:'helicopter',hp:18,x:0,y:5,z:0}]};
+    f.audio.unlock();f.audio.update(.1,options);assert.equal(f.audio.stats.rotorVoices,1);const source=f.sources[0];
+    if(action==='mute')f.audio.setMuted(true);else if(action==='pause')f.audio.update(.1,{...options,paused:true});else f.audio.dispose();
+    assert.equal(f.audio.stats.voices,0);assert.equal(f.audio.stats.rotorVoices,0);assert.ok(source.stopped&&source.disconnected);
+  }
+});
+
+test('explosive recordings put their weight in bass and retain a decaying reflected tail',()=>{
+  const bassRatio=kind=>{const samples=synthesizeMilitarySound(kind),a=1-Math.exp(-Math.PI*2*180/24000);let low=0,bass=0,total=0,tail=0;
+    for(let i=0;i<samples.length;i++){low+=(samples[i]-low)*a;bass+=low*low;total+=samples[i]**2;if(i>24000*.4)tail+=samples[i]**2;}
+    return{ratio:bass/total,tail,head:total-tail};};
+  const rifle=bassRatio('rifle');
+  for(const kind of ['cannon','howitzer','impact','blast']){const sound=bassRatio(kind);assert.ok(sound.ratio>.5,`${kind} has a low-frequency body`);assert.ok(sound.ratio>rifle.ratio*2);assert.ok(sound.tail>.1,`${kind} retains an audible reflected decay`);assert.ok(sound.tail<sound.head,'the tail never swells beyond the initial impact');}
 });
 
 test('disposing the audio layer closes its context, removes UI/listeners and stops every source',t=>{
@@ -142,7 +215,7 @@ test('sound prewarming compiles one clip per idle turn and cancels for pause, mu
   await Promise.resolve();await Promise.resolve();f.audio.update(.1,f.options);await Promise.resolve();await Promise.resolve();assert.equal(f.idle.size,1);
   f.audio.setMuted(true);assert.equal(f.idle.size,0);f.audio.setMuted(false);await Promise.resolve();await Promise.resolve();
   const clips=Object.keys(MILITARY_SOUND_DURATIONS).length*MILITARY_AUDIO_RULES.variants;
-  for(let i=0;i<clips;i++)f.flushIdle();assert.equal(f.audio.stats.buffers,clips);assert.equal(f.idle.size,0);assert.ok(f.audio.stats.bufferBytes<1500000);
+  for(let i=0;i<clips;i++)f.flushIdle();assert.equal(f.audio.stats.buffers,clips);assert.equal(f.idle.size,0);assert.ok(f.audio.stats.bufferBytes<2500000);
   f.audio.dispose();assert.equal(f.idle.size,0);assert.equal(f.audio.stats.buffers,0);
 });
 

@@ -28,7 +28,8 @@ for(const kind of MILITARY_KINDS)for(const low of[false,true]){
     const row=(clip,frame)=>data.subarray((clip*frames+frame)*rowSize,(clip*frames+frame+1)*rowSize);
     closeArrays(row(3,0),row(0,0));closeArrays(row(3,frames-1),row(0,frames-1));
     for(let clip=0;clip<4;clip++)closeArrays(row(clip,0),row(clip,frames-1),2e-6);
-    assert.ok([...row(3,Math.floor(frames*.32))].some((v,i)=>Math.abs(v-row(0,Math.floor(frames*.32))[i])>1e-5),'attack actually changes a rig transform');
+    if(kind==='helicopter')for(let frame=0;frame<frames;frame++)closeArrays(row(3,frame),row(0,frame));
+    else assert.ok([...row(3,Math.floor(frames*.32))].some((v,i)=>Math.abs(v-row(0,Math.floor(frames*.32))[i])>1e-5),'attack actually changes a rig transform');
     const point=new THREE.Vector3(),matrix=new THREE.Matrix4(),bounds=rig.bounds.clone().expandByScalar(1e-5),position=geometry.attributes.position,bone=geometry.attributes.militaryBone;
     for(let clip=0;clip<4;clip++)for(const frame of[0,Math.floor(frames/2),frames-1])for(let i=0;i<position.count;i++){
       matrix.fromArray(data,((clip*frames+frame)*bones+bone.getX(i))*16);point.fromBufferAttribute(position,i).applyMatrix4(matrix);
@@ -94,7 +95,7 @@ test('distance LOD and frustum culling preserve commands and can force nearby ge
   const{batch}=fixture(t),camera=new THREE.PerspectiveCamera(60,1,.1,2000);camera.position.set(0,15,130);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
   batch.setUnits([unit('visible'),unit('outside','tank',{x:1000}),unit('behind','helicopter',{z:200}),unit('tiny','soldier',{z:-1200}),unit('beyond','tank',{z:-4000})]);
   batch.update(0,{camera});assert.equal(batch.stats.visible,1);assert.equal(batch.stats.far,1);assert.equal(batch.stats.near,0);assert.equal(meshAt(batch,'soldier',true).count,1);
-  batch.attack('behind');assert.equal(batch.setPose('behind',{z:0,x:3}),true);batch.update(.01,{camera});assert.equal(batch.stats.visible,2);assert.ok(Math.abs(meshAt(batch,'helicopter',true).geometry.attributes.militaryState.getZ(0)+MILITARY_ART.helicopter.attackDuration*.18)<1e-6);
+  batch.attack('behind');assert.equal(batch.setPose('behind',{z:0,x:3}),true);batch.update(.01,{camera});assert.equal(batch.stats.visible,2);assert.equal(meshAt(batch,'helicopter',true).geometry.attributes.militaryState.getZ(0),-100,'aircraft does not start a recoil clip');
   const farTriangles=batch.stats.triangles;batch.update(.2,{camera,forceDetail:true});assert.equal(batch.stats.near,2);assert.equal(batch.stats.far,0);assert.ok(batch.stats.triangles>farTriangles*2,'far silhouettes reduce vertex work materially');
   camera.position.set(0,1,4);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);batch.update(.4,{camera});assert.ok(batch.stats.near>0);assert.equal(meshAt(batch).count,1);
   camera.lookAt(0,1,20);camera.updateMatrixWorld(true);batch.update(.6,{camera});assert.equal(meshAt(batch).count,0);
@@ -214,4 +215,12 @@ test('alternating fixed helicopter barrels agree with visible muzzle anchors und
     assert.ok(batch.muzzleAt('h').distanceTo(muzzle.getWorldPosition(new THREE.Vector3()))<1e-8);
     assert.ok(batch.forwardAt('h').distanceTo(new THREE.Vector3(0,0,1).transformDirection(muzzle.matrixWorld))<1e-8);
   }
+});
+
+
+test('sustained helicopter fire never restarts its pose or uploads unchanged GPU buffers',t=>{
+  const{batch}=fixture(t);batch.setUnits([unit('heli','helicopter',{moving:false})]);batch.update(1);
+  const mesh=meshAt(batch,'helicopter'),state=mesh.geometry.attributes.militaryState,version=state.version,uploads=batch.stats.uploads;
+  for(let shot=0;shot<40;shot++){assert.equal(batch.attack('heli').projectile,'tracer');batch.update(1+shot*.075);}
+  assert.equal(state.getZ(0),-100);assert.equal(state.version,version);assert.equal(batch.stats.uploads,uploads);
 });
