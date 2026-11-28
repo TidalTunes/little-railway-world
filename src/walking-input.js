@@ -34,6 +34,10 @@ export function createWalkingInput(canvas,{isActive,onToggle,onExit,onKey=()=>fa
   }
   function consume(event){event.preventDefault();event.stopImmediatePropagation();}
   const finitePoint=event=>Number.isFinite(event.clientX)&&Number.isFinite(event.clientY);
+  function updateCursor(event){
+    if(!combat()||locked()||!finitePoint(event)||!canvas.getBoundingClientRect)return;
+    const r=canvas.getBoundingClientRect();cursor={x:Math.max(-1,Math.min(1,(event.clientX-r.left)/r.width*2-1)),y:Math.max(-1,Math.min(1,1-(event.clientY-r.top)/r.height*2))};
+  }
   const touchPointer=event=>event.pointerType==='touch'||event.pointerType==='pen';
   function addLook(dx,dy){
     // Browser resizes and fast re-entry can produce an isolated large delta.
@@ -103,6 +107,7 @@ export function createWalkingInput(canvas,{isActive,onToggle,onExit,onKey=()=>fa
   listen(window,'mouseup',event=>{combatButton(event,false);});
   listen(canvas,'pointerdown',event=>{
     if(!syncMode())return;
+    updateCursor(event);
     // Preventing mouse pointerdown suppresses compatibility mouse events,
     // including the second button of an ADS + trigger chord.
     if(combat()&&!touchPointer(event))event.stopImmediatePropagation();else consume(event);
@@ -121,7 +126,7 @@ export function createWalkingInput(canvas,{isActive,onToggle,onExit,onKey=()=>fa
   }
   listen(canvas,'pointermove',event=>{
     if(!syncMode()||locked())return;
-    if(combat()&&finitePoint(event)&&canvas.getBoundingClientRect){const r=canvas.getBoundingClientRect();cursor={x:Math.max(-1,Math.min(1,(event.clientX-r.left)/r.width*2-1)),y:Math.max(-1,Math.min(1,1-(event.clientY-r.top)/r.height*2))};}
+    updateCursor(event);
     if(!finitePoint(event)){resetLook();return;}
     if(pointer?.id===event.pointerId)trackDrag(event);
     if(!looking){resetLook();return;}

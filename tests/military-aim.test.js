@@ -44,6 +44,15 @@ test('artillery keeps a distant cursor ground point so the weapon can reject it 
   const ground=pick({ray,unit,range:50,groundBeyondRange:true});assert.equal(ground.hit,'terrain');near(ground.point.z,70);near(ground.point.y,0);
 });
 
+test('artillery ground designation stays continuous across units and scenery silhouettes',()=>{
+  const pick=createMilitaryAim(world),unit={...shooter,kind:'artillery'},target={id:'target',kind:'tank',x:0,y:0,z:25,hp:28,radius:1.35};
+  const placements=[{id:'rock',kind:'rock',x:0,y:0,z:25,scale:1,height:2,collisionRadius:2}];
+  for(let x=-3;x<=3;x+=.1){
+    const result=pick({ray:toward([0,40,0],[x,0,25]),unit,units:[target],placements,range:50,groundBeyondRange:true,terrainOnly:true});
+    assert.equal(result.hit,'terrain');assert.equal(result.unitId,null);near(result.point.x,x);near(result.point.y,0);near(result.point.z,25);
+  }
+});
+
 test('globe crosshair picking uses the same rigid local space through the longitude seam',()=>{
   const globe={...world,surface:{type:'sphere',radius:1600,complete:true,origin:{longitude:0,latitude:0},projection:{type:'equirectangular',radius:1600,centralLongitude:0,centralLatitude:0}}};
   const start=surfaceChartCoordinates(globe,179.999,75),unit={...shooter,...start},enemy={id:'target',kind:'tank',...surfaceOffset(globe,start.x,start.z,8,0),y:0,hp:28,radius:1.35};

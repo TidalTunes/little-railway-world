@@ -46,7 +46,7 @@ test('possessed infantry moves and jumps from refreshed input and fires only on 
 
 test('direct vehicle input respects bounded steering and manual cannon blind spots',()=>{
   const f=fixture(),tank=f.sim.buy('a','tank').unit;place(tank,0,0);tank.heading=0;tank.nextShotAt=0;f.sim.possess('a',tank.id);
-  tick(f.sim,.5,()=>f.sim.setDirectControl('a',{forward:1,aimYaw:Math.PI}));assert.ok(Math.abs(tank.heading)<.5);assert.ok(surfaceDistance(f.world,tank,{x:0,z:0})<.01);
+  tick(f.sim,.5,()=>f.sim.setDirectControl('a',{forward:1,aimYaw:Math.PI}));assert.equal(tank.heading,0);assert.ok(surfaceDistance(f.world,tank,{x:0,z:0})>.2,'camera aim does not steer or stall forward tread motion');
   tank.heading=0;tick(f.sim,1,()=>f.sim.setDirectControl('a',{aimYaw:0,aimAt:{x:0,y:.4,z:2},fire:true}));assert.equal(f.sim.stats.shots,0);
   tick(f.sim,2,()=>f.sim.setDirectControl('a',{aimYaw:0,aimAt:{x:0,y:1,z:10},fire:true}));assert.ok(f.sim.stats.shots>0);
 });

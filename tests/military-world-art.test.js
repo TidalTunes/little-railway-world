@@ -16,6 +16,33 @@ const unit=(id,kind='soldier',extra={})=>({id,kind,ownerId:'teal',team:owner,x:0
 const zones=[{ownerId:'teal',x:0,z:0,innerRadius:5,outerRadius:12},{ownerId:'coral',x:30,z:20,innerRadius:6,outerRadius:13}];
 function matrixPosition(mesh,index=0){const m=new THREE.Matrix4();mesh.getMatrixAt(index,m);return new THREE.Vector3().setFromMatrixPosition(m);}
 
+test('heavy vehicle marks stay under each rendered tread or wheel, including reverse and in-place turns',t=>{
+  for(const [kind,width,travel]of [['tank',.84,-.6],['artillery',.65,.6]]){
+    const{art,camera}=fixture(t),vehicle=unit(kind,kind,{leftTravel:0,rightTravel:0}),simulation={units:[vehicle],membershipRevision:1};
+    art.update(0,{simulation,camera,walkingWeight:1,focus:vehicle});
+    vehicle.z+=travel;vehicle.leftTravel+=travel;vehicle.rightTravel+=travel;vehicle.moving=true;
+    art.update(.2,{simulation,camera,walkingWeight:1,focus:vehicle});
+    const pose=art.poseFor(kind),marks=art.root.getObjectByName('military-marks');assert.equal(marks.count,2);
+    for(let i=0;i<2;i++){const p=matrixPosition(marks,i);assert.ok(Math.abs(Math.abs(p.x)-width)<1e-5);assert.ok(Math.abs(p.z-pose.z)<1e-5,'imprint follows the visible vehicle, not the simulation ahead of it');}
+    assert.ok(art.groundTracks.texture.image.data.some(value=>value>0));
+    vehicle.heading=.5;vehicle.leftTravel+=width*.5;vehicle.rightTravel-=width*.5;vehicle.moving=false;
+    art.update(.2,{simulation,camera,walkingWeight:1,focus:vehicle});assert.equal(marks.count,4,'opposing tread travel leaves contacts even when the center is stationary');
+  }
+});
+
+test('the controlled tank receives contacts before the nearby army exhausts the budget',t=>{
+  const{art,camera}=fixture(t),units=Array.from({length:8},(_,i)=>unit(`t${i}`,'tank',{x:i*3,leftTravel:0,rightTravel:0,controlledBy:i===7?'teal':null})),simulation={units,membershipRevision:1};
+  art.update(0,{simulation,camera});for(const tank of units){tank.z=.5;tank.leftTravel=tank.rightTravel=.5;tank.moving=true;}
+  art.update(.2,{simulation,camera,ownerId:'teal'});const marks=art.root.getObjectByName('military-marks');assert.equal(marks.count,12);
+  assert.ok(Array.from({length:marks.count},(_,i)=>matrixPosition(marks,i).x).some(x=>Math.abs(x-(21+.84))<1e-4),'player contact survives even when their unit is last');
+});
+
+test('climbing helicopters keep overlays and contacts on the actual ground',t=>{
+  const{art,camera}=fixture(t),helicopter=unit('h','helicopter',{y:13,groundY:3}),simulation={units:[helicopter],membershipRevision:1};
+  art.update(.1,{simulation,camera});assert.equal(art.poseFor('h').groundY,3);
+  helicopter.y=12;art.update(.1,{simulation,camera});assert.equal(art.poseFor('h').groundY,3);assert.ok(art.poseFor('h').y>12);
+});
+
 test('the same stable combat units drive colored rigs, health, selection and home protection in both layers',t=>{
   const{art,camera}=fixture(t),units=[unit('s'),unit('t','tank',{x:3,shielded:true,hp:6}),unit('a','artillery',{x:-3,ownerId:'coral',team:enemy}),unit('h','helicopter',{z:-4,y:5})];
   const simulation={units,membershipRevision:1,spawnZones:zones};

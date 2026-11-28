@@ -47,7 +47,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
   if(!Number.isSafeInteger(capacity)||capacity<1||capacity>8192)throw new RangeError('Military capacity must be 1–8192');
   const root=new THREE.Group(),mapRoot=new THREE.Group();root.name='military-world';mapRoot.name='military-map';parent.add(root);mapParent.add(mapRoot);
   const batch=createMilitaryBatch(root,{capacity,world});
-  const effects=createMilitaryEffects(root,{maxProjectiles:Math.min(capacity,256),maxParticles:Math.min(capacity*6,1536),maxMarks:Math.min(capacity,256),maxLights:4});
+  const effects=createMilitaryEffects(root,{maxProjectiles:Math.min(capacity,256),maxParticles:Math.min(capacity*6,1536),maxMarks:Math.min(Math.max(capacity*2,128),768),maxLights:4});
   const ownedGeometry=new Set(),ownedMaterial=new Set(),ownedMeshes=[];
   const geometry=g=>(ownedGeometry.add(g),g),material=m=>(ownedMaterial.add(m),m);
   const create=(p,n,g,m,order)=>{const mesh=instances(p,n,g,capacity,m,order);ownedMeshes.push(mesh);return mesh;};
@@ -79,8 +79,8 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
     const glow=source.name==='military-glows',m=material(basic(`${source.name}-map`,{opacity:glow?.25:1,depthTest:!!world.surface}));
     m.blending=source.material.blending;
     m.onBeforeCompile=shader=>{
-      shader.vertexShader='attribute float effectOpacity; varying float vEffectOpacity; varying vec2 vMapGlow;\n'+shader.vertexShader;
-      shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvEffectOpacity=effectOpacity;vMapGlow=position.xz;');
+      shader.vertexShader=`attribute float effectOpacity; varying float vEffectOpacity; varying vec2 vMapGlow; ${source.name==='military-marks'?'attribute float effectTrack;':''}\n`+shader.vertexShader;
+      shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>\nvEffectOpacity=effectOpacity;vMapGlow=position.xz;${source.name==='military-marks'?'transformed.xz=mix(transformed.xz,clamp(transformed.xz*2.0,-1.0,1.0),effectTrack);':''}`);
       if(!world.surface)shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',`vec4 mvPosition=instanceMatrix*vec4(transformed,1.0);
         mvPosition.y=.95;mvPosition=modelViewMatrix*mvPosition;gl_Position=projectionMatrix*mvPosition;`);
       shader.fragmentShader='varying float vEffectOpacity; varying vec2 vMapGlow;\n'+shader.fragmentShader;
@@ -96,7 +96,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
   const poses=new Map(),renderUnits=[],teamColors=new Map(),owners=new Map((world.players??[]).map(player=>[player.id,player]));
   const matrix=new THREE.Matrix4(),position=new THREE.Vector3(),size=new THREE.Vector3(),quaternion=new THREE.Quaternion();
   const rootInverse=new THREE.Matrix4(),mapInverse=new THREE.Matrix4();
-  const surfaceMatrix=new THREE.Matrix4(),effectMatrix=new THREE.Matrix4(),effectInverse=new THREE.Matrix4(),surfaceUp=new THREE.Vector3(),surfaceFocus=new THREE.Vector3(),renderMuzzle=new THREE.Vector3(),displacement={},offsetPosition={};
+  const surfaceMatrix=new THREE.Matrix4(),effectMatrix=new THREE.Matrix4(),effectInverse=new THREE.Matrix4(),surfaceUp=new THREE.Vector3(),surfaceFocus=new THREE.Vector3(),renderMuzzle=new THREE.Vector3(),displacement={},offsetPosition={},contactPosition={},contactMidpoint={},contactDisplacement={};
   const projected=new THREE.Vector3(),view=new THREE.Vector3(),cameraUp=new THREE.Vector3(),cameraRight=new THREE.Vector3(),color=new THREE.Color();
   let revision=null,lastUnits=null,clock=0,disposed=false,drawn=0,healthCount=0,shieldCount=0,selectedCount=0,contactAt=0;
   const colorFor=unit=>{const key=unit.ownerId??unit.team??'teal';if(!teamColors.has(key))teamColors.set(key,militaryColors(owners.get(unit.ownerId)??unit.team??'teal'));return teamColors.get(key);};
@@ -105,7 +105,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
     if(revision!==next||lastUnits!==units){
       const previous=new Map(poses);renderUnits.length=0;poses.clear();
       for(let i=0;i<Math.min(units.length,capacity);i++){
-        const unit=units[i],record=previous.get(unit.id)??{...unit,aimYaw:unit.aimYaw??0,elevation:unit.elevation??MILITARY_WEAPONS[unit.kind].restElevation,pitch:unit.pitch??0,roll:unit.roll??0,team:owners.get(unit.ownerId)??unit.team??'teal',phase:phase(unit.id)};
+        const unit=units[i],record=previous.get(unit.id)??{...unit,aimYaw:unit.aimYaw??0,elevation:unit.elevation??MILITARY_WEAPONS[unit.kind].restElevation,pitch:unit.pitch??0,roll:unit.roll??0,leftTravel:unit.leftTravel??0,rightTravel:unit.rightTravel??0,trackLeft:unit.leftTravel??0,trackRight:unit.rightTravel??0,team:owners.get(unit.ownerId)??unit.team??'teal',phase:phase(unit.id)};
         record.source=unit;poses.set(unit.id,record);renderUnits.push(record);
       }
       batch.setUnits(renderUnits);
@@ -116,22 +116,26 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
       const unit=pose.source;surfaceDisplacement(world,pose,unit,displacement);
       const dx=displacement.x,dy=unit.y-pose.y,dz=displacement.z,turn=angleDelta(unit.heading??0,pose.heading??0);
       const aim=angleDelta(unit.aimYaw??0,pose.aimYaw),elevation=(unit.elevation??MILITARY_WEAPONS[unit.kind].restElevation)-pose.elevation,pitch=(unit.pitch??0)-pose.pitch,roll=(unit.roll??0)-pose.roll;
-      const moved=dx*dx+dy*dy+dz*dz>1e-10||Math.abs(turn)>1e-5||Math.abs(aim)>1e-5||Math.abs(elevation)>1e-5||Math.abs(pitch)>1e-5||Math.abs(roll)>1e-5||pose.moving!==unit.moving||pose.sprinting!==unit.sprinting||pose.shotSequence!==unit.shotSequence;
+      const left=(unit.leftTravel??pose.leftTravel)-pose.leftTravel,right=(unit.rightTravel??pose.rightTravel)-pose.rightTravel;
+      const moved=Math.abs(left)>1e-5||Math.abs(right)>1e-5||dx*dx+dy*dy+dz*dz>1e-10||Math.abs(turn)>1e-5||Math.abs(aim)>1e-5||Math.abs(elevation)>1e-5||Math.abs(pitch)>1e-5||Math.abs(roll)>1e-5||pose.moving!==unit.moving||pose.sprinting!==unit.sprinting||pose.shotSequence!==unit.shotSequence;
       if(moved&&(dt>0||dx*dx+dy*dy+dz*dz>16)){
         const snap=dx*dx+dy*dy+dz*dz>16,blend=snap?1:alpha;
         // Surface conversion uses `elevation` for chart altitude internally.
         // Never use the rig pose as its output: that would erase barrel pitch.
         surfaceOffset(world,pose.x,pose.z,dx*blend,dz*blend,offsetPosition);pose.x=offsetPosition.x;pose.z=offsetPosition.z;
+        if(Number.isFinite(unit.leftTravel)){pose.leftTravel+=left*blend;pose.rightTravel+=right*blend;}
+        else{const mid=(pose.heading??0)+turn*blend*.5,travel=(dx*Math.sin(mid)+dz*Math.cos(mid))*blend,width=unit.kind==='tank'?.84:.65;pose.leftTravel+=travel+width*turn*blend;pose.rightTravel+=travel-width*turn*blend;}
+        if(snap){pose.trackLeft=pose.leftTravel;pose.trackRight=pose.rightTravel;pose.contactHistory=null;}
         pose.y+=dy*blend;pose.heading=(pose.heading??0)+turn*blend;pose.moving=unit.moving;pose.sprinting=unit.sprinting;pose.shotSequence=unit.shotSequence;
         pose.aimYaw+=aim*blend;pose.elevation+=elevation*blend;pose.pitch+=pitch*blend;pose.roll+=roll*blend;
         // Settle exactly rather than indefinitely uploading imperceptible tails.
         if(Math.abs(unit.x-pose.x)<1e-5)pose.x=unit.x;if(Math.abs(unit.y-pose.y)<1e-5)pose.y=unit.y;if(Math.abs(unit.z-pose.z)<1e-5)pose.z=unit.z;
         if(Math.abs(angleDelta(unit.heading??0,pose.heading))<1e-5)pose.heading=unit.heading??0;
-        for(const key of['aimYaw','elevation','pitch','roll']){const target=unit[key]??(key==='elevation'?MILITARY_WEAPONS[unit.kind].restElevation:0);if(Math.abs(key==='aimYaw'?angleDelta(target,pose[key]):target-pose[key])<1e-5)pose[key]=target;}
+        for(const key of['aimYaw','elevation','pitch','roll','leftTravel','rightTravel']){const target=unit[key]??(key==='elevation'?MILITARY_WEAPONS[unit.kind].restElevation:key==='leftTravel'||key==='rightTravel'?pose[key]:0);if(Math.abs(key==='aimYaw'?angleDelta(target,pose[key]):target-pose[key])<1e-5)pose[key]=target;}
         batch.setPose(unit.id,pose);
       }
       pose.hp=unit.hp;pose.maxHp=unit.maxHp;pose.shielded=unit.shielded;
-      pose.groundY=pose.y-(pose.kind==='helicopter'?5:0);
+      pose.groundY=Number.isFinite(unit.groundY)?unit.groundY:pose.kind==='helicopter'?(world.outline?worldSurface(world,pose.x,pose.z).height:0):pose.y;
     }
     return renderUnits;
   }
@@ -222,15 +226,45 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
       }
     }
     if(camera&&clock>=contactAt){
-      contactAt=clock+.18;let budget=12;
-      for(const unit of units){if(!unit.moving||budget<=0)continue;surfacePoint(world,unit.x,unit.y,unit.z,position).applyMatrix4(root.matrixWorld);const distance=camera.position.distanceTo(position);if(distance>70)continue;
+      contactAt=clock+.1;let budget=12;
+      // Heavy vehicles get the contact budget first. Each imprint belongs to
+      // a real belt or wheel rather than a scaled-down stamp at the chassis.
+      for(let priority=0;priority<2;priority++)for(const unit of units){
+        if(unit.kind!=='tank'&&unit.kind!=='artillery'||(unit.source.controlledBy===ownerId)!==(priority===0))continue;
+        const travel=Math.max(Math.abs(unit.leftTravel-unit.trackLeft),Math.abs(unit.rightTravel-unit.trackRight));
+        surfacePoint(world,unit.x,unit.y,unit.z,position).applyMatrix4(root.matrixWorld);
+        if(camera.position.distanceToSquared(position)>70*70){unit.trackLeft=unit.leftTravel;unit.trackRight=unit.rightTravel;unit.contactHistory=null;continue;}
+        if(budget<=0||travel<.075)continue;
+        unit.trackLeft=unit.leftTravel;unit.trackRight=unit.rightTravel;budget-=2;
+        const tank=unit.kind==='tank',width=tank?.84:.65,c=Math.cos(unit.heading),sn=Math.sin(unit.heading);
+        unit.contactHistory??=[null,null];
+        for(let i=0;i<2;i++){
+          const side=i?1:-1;surfaceOffset(world,unit.x,unit.z,c*side*width,-sn*side*width,contactPosition);
+          let heading=unit.heading,length=tank?2.08:.32;
+          const previous=unit.contactHistory[i];contactMidpoint.x=contactPosition.x;contactMidpoint.z=contactPosition.z;
+          if(!tank&&previous){
+            surfaceDisplacement(world,previous,contactPosition,contactDisplacement);const distance=Math.hypot(contactDisplacement.x,contactDisplacement.z);
+            if(distance<3){surfaceOffset(world,previous.x,previous.z,contactDisplacement.x*.5,contactDisplacement.z*.5,contactMidpoint);length=Math.max(.32,distance+.20);if(distance>.01)heading=Math.atan2(contactDisplacement.x,contactDisplacement.z);}
+          }
+          unit.contactHistory[i]??={};Object.assign(unit.contactHistory[i],{x:contactPosition.x,z:contactPosition.z});
+          const surface=world.outline?worldSurface(world,contactMidpoint.x,contactMidpoint.z):null,y=surface?.height??unit.groundY??unit.y;
+          const ground=surface?.type==='ocean'||surface?.type==='water'||surface?.type==='outside'?'water':surface?.type==='shore'?'sand':'grass';
+          if(world.surface)rigidSurfacePoseMatrix(world,contactMidpoint.x,y,contactMidpoint.z,chartHeadingForSurface(world,contactMidpoint.x,contactMidpoint.z,heading),effectMatrix);
+          effects.contact({kind:'vehicle-track',position:world.surface?{x:0,y:0,z:0}:{x:contactMidpoint.x,y,z:contactMidpoint.z},...(world.surface?{transform:effectMatrix}:{}),heading:world.surface?0:heading,width:tank?.36:.19,length,life:6,surface:ground,strength:.8,dust:travel>.15});
+        }
+      }
+      for(const unit of units){
+        if(!unit.moving||budget<=0||unit.kind==='tank'||unit.kind==='artillery')continue;
+        surfacePoint(world,unit.x,unit.y,unit.z,position).applyMatrix4(root.matrixWorld);const distance=camera.position.distanceTo(position);if(distance>70)continue;
         if(unit.kind==='helicopter'&&distance>28)continue;budget--;
         const y=unit.groundY??unit.y-(unit.kind==='helicopter'?5:0);if(world.surface)rigidSurfacePoseMatrix(world,unit.x,y,unit.z,chartHeadingForSurface(world,unit.x,unit.z,0),effectMatrix);
-        effects.contact({kind:unit.kind==='helicopter'?'rotor':unit.kind==='soldier'?'footstep':'track',position:world.surface?{x:0,y:0,z:0}:{x:unit.x,y,z:unit.z},...(world.surface?{transform:effectMatrix}:{}),heading:unit.heading,strength:unit.kind==='helicopter'?.25:unit.kind==='soldier'?.5:.8});
+        effects.contact({kind:unit.kind==='helicopter'?'rotor':'footstep',position:world.surface?{x:0,y:0,z:0}:{x:unit.x,y,z:unit.z},...(world.surface?{transform:effectMatrix}:{}),heading:unit.heading,strength:unit.kind==='helicopter'?.25:.5});
       }
     }
     const listener=focus&&world.surface?surfacePoint(world,focus.x,focus.y??0,focus.z,surfaceFocus):focus??camera?.position;
-    effects.update(elapsed,{focus:listener,night,mapBlend,reducedMotion,camera});for(const{source,mesh}of effectAliases){mesh.count=source.count;mesh.visible=source.visible;}
+    effects.update(elapsed,{focus:listener,night,mapBlend,reducedMotion,camera});
+    if(walkingWeight>.01&&focus){surfaceFrame(world,focus.x,focus.z,surfaceMatrix);surfaceMatrix.setPosition(surfacePoint(world,focus.x,focus.y??0,focus.z,surfaceFocus));effects.updateGroundTracks(surfaceMatrix);}
+    for(const{source,mesh}of effectAliases){mesh.count=source.count;mesh.visible=source.visible;}
     clearOverlays();drawn=healthCount=shieldCount=selectedCount=0;
     zoneRoots[0].visible=walkingWeight<.8;zoneRoots[1].visible=true;
     if(camera&&visible){
@@ -252,7 +286,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
     for(const layer of[detailOverlay,mapOverlay])for(const mesh of Object.values(layer))flush(mesh);
     for(const pair of mapMarkers.values()){flush(pair.rim);flush(pair.fill);}
   }
-  return{root,mapRoot,update,poseFor:id=>poses.get(id)??null,
+  return{root,mapRoot,update,groundTracks:effects.groundTracks,poseFor:id=>poses.get(id)??null,
     prepare(){const visibility=[];for(const group of[root,mapRoot])group.traverse(node=>{visibility.push([node,node.visible]);node.visible=true;});return()=>{for(const[node,visible]of visibility)node.visible=visible;};},
     get stats(){return{capacity,units:batch.stats.units,visible:drawn,healthBars:Math.max(detailOverlay.healthBack.count,mapOverlay.healthBack.count),protected:Math.max(detailOverlay.protection.count,mapOverlay.protection.count),selected:Math.max(detailOverlay.selection.count,mapOverlay.selection.count),spawnZones:zoneCount,art:batch.stats,effects:effects.stats,disposed};},
     dispose(){if(disposed)return;disposed=true;batch.dispose();effects.dispose();for(const mesh of ownedMeshes)mesh.dispose();for(const g of ownedGeometry)g.dispose();for(const m of ownedMaterial)m.dispose();zoneGeometries.forEach(g=>g.dispose());zoneMaterials.forEach(m=>m.dispose());root.removeFromParent();mapRoot.removeFromParent();poses.clear();renderUnits.length=0;teamColors.clear();}};

@@ -40,12 +40,12 @@ test('movement obeys owner commands, navigates around buildings, and stops at de
   assert.ok(detoured);assert.ok(Math.hypot(unit.x-6,unit.z)<.1);assert.equal(unit.order,null);
 });
 
-test('water is never crossed by ground units, while helicopters keep a fixed terrain clearance',()=>{
+test('water is never crossed by ground units, while helicopters smoothly follow terrain clearance',()=>{
   const f=fixture({surfaceAt:(x,z)=>({type:Math.abs(x)<1&&Math.abs(z)<10?'water':'ground',height:Math.abs(x)<1&&Math.abs(z)<10?-1:Math.max(0,x*.02)})});
   const unit=pose(f.simulation.buy('teal','soldier').unit,-4,0),heli=pose(f.simulation.buy('teal','helicopter').unit,-4,2,5);
   f.simulation.command('teal',[unit.id,heli.id],{type:'move',x:6,z:0});
-  let wetAir=false;for(let i=0;i<400;i++){f.simulation.update(.05);assert.notEqual(f.ground(unit.x,unit.z).type,'water');assert.equal(heli.y,f.ground(heli.x,heli.z).height+5);if(f.ground(heli.x,heli.z).type==='water')wetAir=true;}
-  assert.ok(wetAir);assert.ok(unit.x>3);assert.ok(heli.x>4);
+  let wetAir=false;for(let i=0;i<400;i++){const previousY=heli.y;f.simulation.update(.05);assert.notEqual(f.ground(unit.x,unit.z).type,'water');assert.ok(Math.abs(heli.y-previousY)<=MILITARY_RULES.flight.speed*.05+.001);assert.ok(heli.y>=f.ground(heli.x,heli.z).height+MILITARY_RULES.flight.minHeight);if(f.ground(heli.x,heli.z).type==='water')wetAir=true;}
+  assert.ok(wetAir);assert.ok(unit.x>3);assert.ok(heli.x>4);assert.ok(Math.abs(heli.y-f.ground(heli.x,heli.z).height-5)<.001);
 });
 
 test('shots hit only enemy units, respect own spawn shielding, and remove defeated units',()=>{

@@ -359,3 +359,9 @@ test('overhead targeting reads the free cursor without rotating the ground camer
   f.looking=false;f.input.sample();f.canvas.dispatch('pointermove',{clientX:85,clientY:40});
   const sample=f.input.sample();assert.deepEqual(sample.cursor,{x:.5,y:.5});assert.equal(sample.lookX,0);assert.equal(sample.lookY,0);
 });
+
+test('an overhead firing click designates its own location without requiring a prior mouse move',t=>{
+  const f=fixture(t,{initialActive:true,combat:()=>true});f.canvas.getBoundingClientRect=()=>({left:10,top:20,width:100,height:80});
+  f.looking=false;f.input.sample();f.canvas.dispatch('pointerdown',{clientX:35,clientY:80,button:0});
+  const sample=f.input.sample();assert.deepEqual(sample.cursor,{x:-.5,y:-.5});assert.equal(sample.fire,true);assert.equal(sample.lookX,0);assert.equal(sample.lookY,0);
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Group,Matrix4,Vector3,MeshLambertMaterial,ShaderLib} from 'three';
+import {Group,Matrix4,Vector3,MeshLambertMaterial,ShaderLib,DataTexture,RedFormat,UnsignedByteType} from 'three';
 import {createWalkingDetail,walkingDetailPlan,WALKING_DETAIL_LIMITS} from '../src/walking-detail.js';
 import {walkingGrassGeometry,addWalkingVegetationShader} from '../src/walking-vegetation.js';
 import {surfaceChartCoordinates,surfacePoint,rigidSurfacePoseMatrix} from '../src/world-surface.js';
@@ -190,4 +190,57 @@ test('civic footprint masks rotate with the new buildings and preserve adjacent 
     assert.ok(Math.abs(u)>=building.width/2+.4||Math.abs(v)>=building.depth/2+.4,'no blades intersect the pavilion envelope');
   }
   assert.ok(plan.grass.some(({anchor:{x,z}})=>Math.hypot(x,z)<2.9),'ground remains alive immediately around the pavilion');
+});
+
+test('ground-track fading updates shared vegetation uniforms without rebuilding or uploading detail',t=>{
+  const layer=createWalkingDetail(new Group(),{}),focus={x:0,z:0};t.after(()=>layer.dispose());
+  layer.update(focus,{visible:true});
+  const shaders=Object.fromEntries(layer.root.children.map(mesh=>{
+    const shader={uniforms:{},vertexShader:ShaderLib.lambert.vertexShader,fragmentShader:ShaderLib.lambert.fragmentShader};
+    mesh.material.onBeforeCompile(shader,{});return[mesh.name,shader];
+  }));
+  const grass=shaders['walking-grass'],crops=shaders['walking-crops'],fallback=grass.uniforms.walkTrackMask.value;
+  assert.equal(fallback.format,RedFormat);assert.equal(fallback.type,UnsignedByteType);
+  assert.equal(fallback.image.width,1);assert.equal(fallback.image.height,1);assert.equal(fallback.image.data[0],0);
+  assert.equal(crops.uniforms.walkTrackMask,grass.uniforms.walkTrackMask,'grass and crops read one texture binding');
+  assert.equal(shaders['walking-flowers'].uniforms.walkTrackMask,undefined);
+  assert.equal(shaders['walking-pebbles'].uniforms.walkTrackMask,undefined);
+  const mask=new DataTexture(new Uint8Array(256*256),256,256,RedFormat,UnsignedByteType),frameInverse=new Matrix4();
+  t.after(()=>mask.dispose());
+  const tracks={texture:mask,frameInverse,extent:32,revision:0},builds=layer.stats.builds;
+  const versions=()=>layer.root.children.map(mesh=>({matrix:mesh.instanceMatrix.version,color:mesh.instanceColor.version,
+    attributes:Object.fromEntries(Object.entries(mesh.geometry.attributes).map(([name,attribute])=>[name,attribute.version]))}));
+  const originalVersions=versions();
+  for(let i=0;i<24;i++){
+    tracks.revision++;mask.image.data[0]=255-i*10;mask.needsUpdate=true;frameInverse.makeTranslation(-i*.01,0,0);
+    layer.update(focus,{visible:true,groundTracks:tracks});
+    assert.equal(grass.uniforms.walkTrackMask.value,mask);assert.equal(grass.uniforms.walkTrackFrameInverse.value,frameInverse);
+    assert.equal(grass.uniforms.walkTrackExtent.value,32);assert.equal(layer.stats.builds,builds);
+    assert.deepEqual(versions(),originalVersions,'track motion and decay never upload vertex or instance attributes');
+  }
+  assert.equal(layer.root.children.length,4);assert.equal(layer.stats.drawCalls,4);
+  let ownedDisposals=0,borrowedDisposals=0;fallback.addEventListener('dispose',()=>ownedDisposals++);mask.addEventListener('dispose',()=>borrowedDisposals++);
+  layer.update(focus,{visible:true});assert.equal(grass.uniforms.walkTrackMask.value,fallback);
+  layer.update(focus,{visible:true,groundTracks:tracks});layer.dispose();layer.dispose();
+  assert.equal(ownedDisposals,1,'the neutral texture is owned and released exactly once');
+  assert.equal(borrowedDisposals,0,'the detail layer never disposes the renderer-owned track texture');
+});
+
+test('grass and crop shaders compress track-marked blades above their anchored terrain roots',()=>{
+  for(const kind of ['grass','crops']){
+    const material=new MeshLambertMaterial(),trackMask={value:null},trackFrameInverse={value:new Matrix4()},trackExtent={value:32};
+    addWalkingVegetationShader(material,{focus:{value:new Vector3()},time:{value:0},player:{value:new Vector3()},trackMask,trackFrameInverse,trackExtent},kind);
+    const shader={uniforms:{},vertexShader:ShaderLib.lambert.vertexShader,fragmentShader:ShaderLib.lambert.fragmentShader};material.onBeforeCompile(shader,{});
+    assert.equal(shader.uniforms.walkTrackMask,trackMask);assert.equal(shader.uniforms.walkTrackFrameInverse,trackFrameInverse);assert.equal(shader.uniforms.walkTrackExtent,trackExtent);
+    const source=shader.vertexShader;
+    assert.match(source,/walkTrackFrameInverse \* instanceMatrix \* vec4\(position.x, 0.0, position.z, 1.0\)/,'surface-projected instance roots enter the mask frame exactly once');
+    assert.match(source,/trackRoot.xz \/ \(walkTrackExtent \* 2.0\) \+ 0.5/);
+    assert.match(source,/all\(greaterThanEqual\(trackUv, vec2\(0.0\)\)\) && all\(lessThanEqual\(trackUv, vec2\(1.0\)\)\)/,'clamped texture edges cannot flatten distant vegetation');
+    assert.match(source,/trackPress = texture2D\(walkTrackMask, trackUv\).r/);
+    const compression=source.indexOf('transformed.y *= 1.0 - 0.92 * trackPress;');assert.ok(compression>=0);
+    if(kind==='grass')assert.ok(compression<source.indexOf('transformed.y += mix(grassGround'),'compression preserves real slope/root elevation');
+    assert.ok(compression<source.indexOf('transformed *= detailCoverage;'));
+    assert.doesNotMatch(shader.fragmentShader,/walkTrackMask/,'each mark adds only one vertex texture read');
+    material.dispose();
+  }
 });

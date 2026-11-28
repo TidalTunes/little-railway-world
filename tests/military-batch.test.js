@@ -224,3 +224,44 @@ test('sustained helicopter fire never restarts its pose or uploads unchanged GPU
   for(let shot=0;shot<40;shot++){assert.equal(batch.attack('heli').projectile,'tracer');batch.update(1+shot*.075);}
   assert.equal(state.getZ(0),-100);assert.equal(state.version,version);assert.equal(batch.stats.uploads,uploads);
 });
+
+test('signed left and right travel drive batched belts and wheels without rebaking or adding draws',t=>{
+  const{batch}=fixture(t),records=[unit('t','tank',{moving:false,leftTravel:0,rightTravel:0}),unit('a','artillery',{x:4,moving:false,leftTravel:0,rightTravel:0})];
+  batch.setUnits(records);batch.update(0,{forceDetail:true});const bytes=batch.stats.animationBytes;
+  const snapshots=batch.root.children.map(mesh=>({mesh,position:mesh.geometry.attributes.position.array.slice(),texture:shaderFor(mesh.material).uniforms.militaryClips.value,geometry:mesh.geometry}));
+  batch.setPose('t',{leftTravel:.84*Math.PI/2,rightTravel:-.84*Math.PI/2});batch.setPose('a',{leftTravel:-2,rightTravel:-2});batch.update(.2,{forceDetail:true});
+  for(const[kind,left,right]of[['tank',.84*Math.PI/2,-.84*Math.PI/2],['artillery',-2,-2]]){
+    const mesh=meshAt(batch,kind),travel=mesh.geometry.attributes.militaryTravel;
+    assert.ok(Math.abs(travel.getX(0)-left)<1e-6);assert.ok(Math.abs(travel.getY(0)-right)<1e-6);
+    assert.equal(mesh.geometry.attributes.militaryState.getX(0),0,'pivot/reverse travel does not depend on a forward walking clip');
+    for(const low of[false,true]){
+      const candidate=meshAt(batch,kind,low),metadata=candidate.geometry.attributes.militaryTrack,types=new Set();
+      for(let i=0;i<metadata.count;i++)types.add(metadata.getW(i));
+      if(kind==='tank'){assert.ok(types.has(-1)&&types.has(1),'both near and far tank belts retain conveyor coordinates');}
+      else assert.ok(types.has(-3)&&types.has(3),'both artillery wheels carry independent rotation pivots');
+      const color=shaderFor(candidate.material).vertexShader,depth=shaderFor(candidate.customDepthMaterial,true).vertexShader;
+      for(const shader of[color,depth]){assert.match(shader,/militaryTrackPoint\(transformed\)/);assert.match(shader,/militaryTrack\.x-militaryWheelTravel\(\)/);}
+    }
+  }
+  for(const s of snapshots){assert.equal(s.mesh.geometry,s.geometry);assert.deepEqual(s.mesh.geometry.attributes.position.array,s.position);assert.equal(shaderFor(s.mesh.material).uniforms.militaryClips.value,s.texture);}
+  assert.equal(batch.stats.animationBytes,bytes);assert.ok(bytes<2_000_000);assert.ok(batch.stats.drawCalls<=8);
+  const camera=new THREE.OrthographicCamera(-100,100,100,-100,.1,300);camera.position.set(0,50,50);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);batch.update(.4,{camera});
+  assert.ok(meshAt(batch,'tank',true).count);assert.ok(Math.abs(meshAt(batch,'tank',true).geometry.attributes.militaryTravel.getY(0)+.84*Math.PI/2)<1e-6,'LOD changes preserve signed belt position');
+  assert.equal(batch.setPose('t',{leftTravel:NaN}),false);assert.equal(batch.setPose('t',{rightTravel:Infinity}),false);
+});
+
+test('packed team paint reserves WebGL attribute headroom for instancing and scene styling',t=>{
+  const{batch}=fixture(t);batch.setUnits([unit('paint','tank')]);batch.update(0);
+  for(const mesh of batch.root.children){
+    const shader=shaderFor(mesh.material).vertexShader,attributes=[...shader.matchAll(/attribute\s+(\w+)\s+(\w+)\s*;/g)];
+    // Three also supplies position, normal, uv, vertex/instance color and a
+    // four-location matrix. Leave those nine locations even when optimized out.
+    assert.ok(attributes.length+9<=16,`${mesh.name} must fit the minimum 16 vertex attributes`);
+    assert.ok(attributes.some(match=>match[2]==='militaryColors'));assert.ok(!attributes.some(match=>match[2]==='militaryDark'));
+  }
+  const mesh=meshAt(batch,'tank'),packed=mesh.geometry.attributes.militaryColors,colors=militaryColors('teal');
+  for(const[i,key]of['body','light','dark'].entries()){
+    const encoded=packed.array[i],decoded=[Math.floor(encoded/65536),Math.floor(encoded/256)%256,encoded%256].map(v=>v/255);
+    assert.ok(decoded.every((v,j)=>Math.abs(v-colors[key].toArray()[j])<=1/255),'palette quantization stays below one 8-bit channel step');
+  }
+});

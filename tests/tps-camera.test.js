@@ -52,3 +52,13 @@ test('sustained helicopter gunfire leaves the camera stable while keeping its ai
   for(let i=0;i<120;i++){unit.shotSequence++;const pose=camera.update(unit,1/60,{fire:true});assert.equal(pose.recoil,0);assert.equal(Math.abs(pose.yawKick),0);}
   assert.ok(camera.blend>.37&&camera.blend<.39);
 });
+
+test('overhead artillery firing never changes the targeting camera or kicks the cursor off its landing point',()=>{
+  const camera=createTpsCameraState(),unit={...soldier,kind:'artillery'};camera.update(unit,0,{aimPressed:true});
+  const before=advance(camera,unit,{},4);
+  for(let i=0;i<120;i++){
+    unit.shotSequence++;const after=camera.update(unit,1/60,{fire:true});
+    assert.equal(after.recoil,0);assert.equal(after.yawKick,0);assert.equal(after.blend,0);
+    for(const key of ['distance','height','shoulder','fov'])assert.ok(Math.abs(before[key]-after[key])<1e-8,key);
+  }
+});

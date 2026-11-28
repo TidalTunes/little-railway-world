@@ -5,7 +5,7 @@ import {applySceneStyle} from './scene-style.js';
 
 const DURATIONS=Object.freeze({tracer:.08,shell:.7,arc:1.4,rocket:.8});
 const SURFACES=new Set(['grass','sand','water','stone']);
-const CONTACTS=new Set(['footstep','track','rotor']);
+const CONTACTS=new Set(['footstep','track','vehicle-track','rotor']);
 const TRAIL_STEP=.075,TAU=Math.PI*2;
 const HOT=new THREE.Color('#fff3bd'),BULLET=new THREE.Color('#d5d2b9'),FLAME=new THREE.Color('#ff9b36'),EMBER=new THREE.Color('#e96c28');
 const noise=n=>{const value=Math.sin(n*127.1+311.7)*43758.5453;return value-Math.floor(value);};
@@ -118,6 +118,43 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
   glowBatch.mesh.material.customProgramCacheKey=()=>`${glowKey}:soft-glow-v1`;
   const particleBatch=batch('particles',new THREE.IcosahedronGeometry(1,0),maxParticles);
   const markBatch=batch('marks',new THREE.CircleGeometry(1,8).rotateX(-Math.PI/2),maxMarks);
+  const trackShape=new THREE.InstancedBufferAttribute(new Float32Array(maxMarks),1).setUsage(THREE.DynamicDrawUsage);markBatch.mesh.geometry.setAttribute('effectTrack',trackShape);
+  const markBefore=markBatch.mesh.material.onBeforeCompile;
+  markBatch.mesh.material.onBeforeCompile=(shader,renderer)=>{markBefore(shader,renderer);shader.vertexShader='attribute float effectTrack;\n'+shader.vertexShader;
+    shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ntransformed.xz=mix(transformed.xz,clamp(transformed.xz*2.0,-1.0,1.0),effectTrack);');};
+  markBatch.mesh.material.customProgramCacheKey=()=> 'military-ground-marks-v2';
+  // A local 64m window shares the actual mark pool. It is only rasterized for
+  // nearby walking vegetation, at 10Hz; no terrain/grass instances are rebuilt.
+  const maskSize=256,maskData=new Uint8Array(maskSize*maskSize),maskTexture=new THREE.DataTexture(maskData,maskSize,maskSize,THREE.RedFormat,THREE.UnsignedByteType);
+  maskTexture.minFilter=maskTexture.magFilter=THREE.LinearFilter;maskTexture.generateMipmaps=false;maskTexture.needsUpdate=true;
+  const groundTracks={texture:maskTexture,frameInverse:new THREE.Matrix4(),extent:32,revision:0};
+  const maskCenter=new THREE.Vector3(),maskAxisX=new THREE.Vector3(),maskAxisZ=new THREE.Vector3();
+  let maskAt=-Infinity,maskWasActive=false,maskDirty=false;
+  function updateGroundTracks(frame){
+    if(disposed||!frame?.isMatrix4||time<maskAt+.1)return;
+    let active=false;for(const slot of marks.slots)if(slot.active&&slot.flatten){active=true;break;}
+    if(!active&&!maskWasActive&&!maskDirty)return;
+    maskAt=time;maskWasActive=active;maskDirty=false;groundTracks.frameInverse.copy(frame).invert();maskData.fill(0);
+    const extent=groundTracks.extent,pixels=maskSize/(extent*2),inverse=groundTracks.frameInverse;
+    for(const slot of marks.slots)if(slot.active&&slot.flatten){
+      maskCenter.set(slot.x,slot.y,slot.z);maskAxisX.set(Math.cos(slot.heading),0,-Math.sin(slot.heading));maskAxisZ.set(Math.sin(slot.heading),0,Math.cos(slot.heading));
+      if(slot.transformed){maskCenter.applyMatrix4(slot.transform);maskAxisX.transformDirection(slot.transform);maskAxisZ.transformDirection(slot.transform);}
+      maskCenter.applyMatrix4(inverse);maskAxisX.transformDirection(inverse);maskAxisZ.transformDirection(inverse);
+      const cx=maskCenter.x,cz=maskCenter.z,sx=slot.sx,sz=slot.sz,pad=1/pixels;
+      const rx=Math.abs(maskAxisX.x)*sx+Math.abs(maskAxisZ.x)*sz+pad,rz=Math.abs(maskAxisX.z)*sx+Math.abs(maskAxisZ.z)*sz+pad;
+      if(Math.abs(cx)>extent+rx||Math.abs(cz)>extent+rz)continue;
+      const minX=Math.max(0,Math.floor((cx-rx+extent)*pixels)),maxX=Math.min(maskSize-1,Math.ceil((cx+rx+extent)*pixels));
+      const minZ=Math.max(0,Math.floor((cz-rz+extent)*pixels)),maxZ=Math.min(maskSize-1,Math.ceil((cz+rz+extent)*pixels));
+      const fade=(1-clamp((time-slot.born)/slot.life,0,1))**2;
+      for(let z=minZ;z<=maxZ;z++)for(let x=minX;x<=maxX;x++){
+        const dx=(x+.5)/pixels-extent-cx,dz=(z+.5)/pixels-extent-cz;
+        const across=Math.abs(dx*maskAxisX.x+dz*maskAxisX.z),along=Math.abs(dx*maskAxisZ.x+dz*maskAxisZ.z);
+        const edge=Math.min((sx+pad*.5-across)/pad,(sz+pad*.5-along)/pad),value=Math.round(255*fade*clamp(edge,0,1));
+        const index=z*maskSize+x;if(value>maskData[index])maskData[index]=value;
+      }
+    }
+    maskTexture.needsUpdate=true;groundTracks.revision++;
+  }
   markBatch.mesh.material.polygonOffset=true;markBatch.mesh.material.polygonOffsetFactor=-1;markBatch.mesh.material.polygonOffsetUnits=-1;
   const batches=[shellBatch,rocketBatch,lightBatch,glowBatch,particleBatch,markBatch];
   function acquire(target){
@@ -152,10 +189,10 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     Object.assign(slot,{born,life,x,y,z,vx,vy,vz,gravity,size,aspect,heading,spin,alpha,mode,glow,r:tint.r,g:tint.g,b:tint.b});
     particles.nextExpiry=Math.min(particles.nextExpiry,born+life);
   }
-  function mark({born=time,life=3,x,y,z,sx=.2,sz=.2,heading=0,alpha=.2,tint=C.soil,expand=0}){
+  function mark({born=time,life=3,x,y,z,sx=.2,sz=.2,heading=0,alpha=.2,tint=C.soil,expand=0,flatten=false}){
     const slot=acquire(marks);if(!slot)return;
-    Object.assign(slot,{born,life,x,y:y+.018,z,sx,sz,heading,alpha,expand,r:tint.r,g:tint.g,b:tint.b});
-    marks.nextExpiry=Math.min(marks.nextExpiry,born+life);
+    Object.assign(slot,{born,life,x,y:y+.018,z,sx,sz,heading,alpha,expand,flatten,r:tint.r,g:tint.g,b:tint.b});
+    marks.nextExpiry=Math.min(marks.nextExpiry,born+life);if(flatten)maskDirty=true;
   }
   function pose(shot,at){
     const u=clamp((at-shot.born)/shot.duration,0,1);
@@ -218,7 +255,12 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     if(!strength)return {ok:true,id:null};
     const id=++serial,amount=clamp(strength,0,3),{x,y,z}=input.position,water=surface==='water',stone=surface==='stone';contacts++;
     const tint=water?C.foam:stone?C.gravel:surface==='sand'?C.sand:C.soilLight;
-    if(input.kind==='rotor'){
+    if(input.kind==='vehicle-track'){
+      const width=input.width??.36,length=input.length??2.08,life=input.life??6;
+      if(!Number.isFinite(width)||width<=0||width>4||!Number.isFinite(length)||length<=0||length>8||!Number.isFinite(life)||life<=0||life>30)return reject('invalid-track');
+      if(!water&&!stone)mark({x,y,z,sx:width*.5,sz:length*.5,heading,life,alpha:.36,tint:surface==='sand'?C.desertRock:C.soil,flatten:true});
+      if(input.dust!==false)particle({x,y:y+.035,z,vx:Math.sin(heading)*.08,vy:.1,vz:Math.cos(heading)*.08,size:.075*amount,life:.38,aspect:.7,tint,alpha:.17,heading});
+    }else if(input.kind==='rotor'){
       const count=Math.ceil(8*amount),radius=1.1+amount*.5;
       for(let index=0;index<count;index++){
         const seed=id*13+index*11,angle=index/count*TAU+noise(seed)*.3;
@@ -299,13 +341,13 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     }
     for(const slot of marks.slots)if(slot.active){
       const u=clamp((time-slot.born)/slot.life,0,1);position.set(slot.x,slot.y,slot.z);rotation.setFromAxisAngle(up,slot.heading);
-      scale.set(slot.sx*(1+u*slot.expand),1,slot.sz*(1+u*slot.expand));write(markBatch,slot,slot.alpha*(1-u)*(1-u));
+      scale.set(slot.sx*(1+u*slot.expand),1,slot.sz*(1+u*slot.expand));trackShape.setX(markBatch.count,slot.flatten?1:0);write(markBatch,slot,slot.alpha*(1-u)*(1-u));
     }
     for(const target of batches){
       const {mesh,count,opacity}=target;mesh.count=count;mesh.visible=count>0;
       if(count){mesh.instanceMatrix.needsUpdate=true;mesh.instanceColor.needsUpdate=true;opacity.needsUpdate=true;}
     }
-    dirty=false;
+    if(markBatch.count)trackShape.needsUpdate=true;dirty=false;
   }
   function updateLights({focus={x:0,z:0},mapBlend=0,reducedMotion=false}={}){
     if(!lights.length)return;
@@ -353,11 +395,11 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
   function clear(){
     if(disposed)return;
     for(const target of allPools)resetPool(target);
-    lastImpact=null;dirty=true;draw();
+    lastImpact=null;dirty=true;draw();maskData.fill(0);maskTexture.needsUpdate=true;maskWasActive=maskDirty=false;groundTracks.revision++;
     for(const light of lights)light.intensity=0;
   }
   function count(target){return target.active;}
-  return {root,fire:input=>transformed(input,()=>fire(input)),contact:input=>transformed(input,()=>contact(input)),burst:input=>transformed(input,()=>burst(input)),update,clear,
+  return {root,groundTracks,updateGroundTracks,fire:input=>transformed(input,()=>fire(input)),contact:input=>transformed(input,()=>contact(input)),burst:input=>transformed(input,()=>burst(input)),update,clear,
     get stats(){
       const active={projectiles:count(projectiles),particles:count(particles),marks:count(marks)};let drawCalls=0;
       for(const target of batches)if(target.mesh.visible&&target.mesh.count)drawCalls++;
@@ -368,7 +410,7 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     dispose(){
       if(disposed)return;clear();disposed=true;root.removeFromParent();
       for(const {mesh}of batches){mesh.dispose();mesh.geometry.dispose();mesh.material.dispose();}
-      for(const light of lights){light.removeFromParent();light.dispose();}
+      for(const light of lights){light.removeFromParent();light.dispose();}maskTexture.dispose();
     },
   };
 }

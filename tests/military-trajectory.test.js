@@ -44,6 +44,8 @@ test('the artillery guide hides without a preview, without a unit or when its ca
     f.guide.update(null,f.preview,true);assert.equal(f.guide.root.visible,false);
     f.guide.update({...f.unit,kind:'tank'},f.preview,false);assert.equal(f.guide.root.visible,false);
     f.guide.update(f.unit,{localFrom:f.preview.localFrom},true);assert.equal(f.guide.root.visible,false);
+    f.guide.update(f.unit,{...f.preview,localTo:{...f.preview.localTo,x:NaN}},true);assert.equal(f.guide.root.visible,false);
+    f.guide.update(f.unit,{...f.preview,arcHeight:Infinity},true);assert.equal(f.guide.root.visible,false);
     f.guide.update(f.unit,f.preview,true);assert.equal(f.guide.root.visible,true,'a later valid aim restores the same guide');
   }finally{f.dispose();}
 });
@@ -59,6 +61,34 @@ test('aim updates reuse the same meshes, geometry, material and position buffer'
     assert.deepEqual(f.guide.root.children,children);assert.deepEqual(children.map(child=>child.geometry),geometries);assert.deepEqual(children.map(child=>child.material),materials);
     assert.equal(f.arc.geometry.getAttribute('position'),attribute);assert.equal(attribute.array,buffer);assert.equal(attribute.version,version+120);assert.equal(f.parent.children.length,1);
     assert.ok([...buffer].every(Number.isFinite));assert.equal(f.arc.frustumCulled,false);assert.equal(f.ring.frustumCulled,false);
+  }finally{f.dispose();}
+});
+
+test('artillery keeps its ivory arc and brass landing ring through transient readiness changes',()=>{
+  const f=fixture();
+  try{
+    f.guide.update(f.unit,f.preview,true);
+    const arcColor=f.arc.material.color.clone(),ringColor=f.ring.material.color.clone(),attribute=f.arc.geometry.attributes.position,version=attribute.version;
+    for(let i=0;i<120;i++){
+      f.guide.update(f.unit,{...f.preview,valid:i%2===0},true);
+      assert.equal(f.guide.root.visible,true);assert.ok(f.arc.material.color.equals(arcColor));assert.ok(f.ring.material.color.equals(ringColor));
+    }
+    assert.equal(f.arc.material.color.getHexString(),'e8efcd');assert.equal(f.ring.material.color.getHexString(),'ebc96f');
+    assert.equal(attribute.version,version,'readiness alone does not upload unchanged trajectory vertices');
+  }finally{f.dispose();}
+});
+
+test('a new cursor solution is displayed exactly on its first frame without endpoint easing',()=>{
+  const f=fixture();
+  try{
+    f.guide.update(f.unit,f.preview,true);
+    const preview={...f.preview,localTo:{...f.preview.localTo,x:f.preview.localTo.x+10,z:f.preview.localTo.z-5},to:{...f.preview.to,x:f.preview.to.x+10,z:f.preview.to.z-5},arcHeight:f.preview.arcHeight+.7,valid:false};
+    f.guide.update(f.unit,preview,true);
+    const attribute=f.arc.geometry.attributes.position,end=new Vector3().fromBufferAttribute(attribute,64),middle=new Vector3().fromBufferAttribute(attribute,32);
+    for(const axis of ['x','y','z'])near(end[axis],preview.localTo[axis]);
+    near(middle.y,(preview.localFrom.y+preview.localTo.y)*.5+preview.arcHeight);
+    const actual=new Vector3().setFromMatrixPosition(f.ring.matrix),terrain=worldSurface(f.world,preview.to.x,preview.to.z),expected=surfacePoint(f.world,preview.to.x,Math.max(preview.to.y,terrain.height)+.055,preview.to.z);
+    assert.ok(actual.distanceTo(expected)<1e-8);
   }finally{f.dispose();}
 });
 

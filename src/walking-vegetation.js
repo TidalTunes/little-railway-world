@@ -38,14 +38,17 @@ export const WALKING_GRASS_ROOTS=Object.freeze((()=>{
 
 /** Uniform-only motion. Every effect is multiplied by height squared, leaving
  * all blade roots exactly on their authored surface, including paused gusts. */
-export function addWalkingVegetationShader(material,{focus,time,player,visibility={value:1}},kind){
+export function addWalkingVegetationShader(material,{focus,time,player,visibility={value:1},trackMask={value:null},trackFrameInverse={value:new THREE.Matrix4()},trackExtent={value:32}},kind){
   const before=material.onBeforeCompile,key=material.customProgramCacheKey();
   const vegetation=kind==='grass'||kind==='crops'||kind==='flowers';
+  const tracked=kind==='grass'||kind==='crops';
   material.onBeforeCompile=(shader,renderer)=>{
     before(shader,renderer);
     shader.uniforms.walkFocus=focus;shader.uniforms.walkTime=time;shader.uniforms.walkPlayer=player;shader.uniforms.walkVisibility=visibility;
+    if(tracked){shader.uniforms.walkTrackMask=trackMask;shader.uniforms.walkTrackFrameInverse=trackFrameInverse;shader.uniforms.walkTrackExtent=trackExtent;}
     shader.vertexShader=`uniform vec3 walkFocus; uniform vec3 walkPlayer; uniform float walkTime; uniform float walkVisibility;
       varying float walkDistance; varying float bladeHeight;
+      ${tracked?'uniform sampler2D walkTrackMask; uniform mat4 walkTrackFrameInverse; uniform float walkTrackExtent;':''}
       ${kind==='flowers'?'attribute float flowerPetal;':''}
       ${kind==='grass'?`attribute vec3 grassRoot;
       attribute vec4 grassRoots0; attribute vec4 grassRoots1; attribute vec4 grassRoots2;
@@ -87,6 +90,17 @@ export function addWalkingVegetationShader(material,{focus,time,player,visibilit
       transformed.z += dot(fromPlayer, normalize(bladeAxisZ)) / max(length(bladeAxisZ), 0.01) * press * rootWeight * 0.19;
       transformed.y *= 1.0 - press * 0.44;
       `:''}
+      ${tracked?`
+      // Instances already contain their rigid surface pose, including on the
+      // globe. Read the shared track mask in that root's local terrain frame.
+      vec3 trackRoot = (walkTrackFrameInverse * instanceMatrix * vec4(position.x, 0.0, position.z, 1.0)).xyz;
+      vec2 trackUv = trackRoot.xz / (walkTrackExtent * 2.0) + 0.5;
+      float trackPress = 0.0;
+      if(all(greaterThanEqual(trackUv, vec2(0.0))) && all(lessThanEqual(trackUv, vec2(1.0)))) {
+        trackPress = texture2D(walkTrackMask, trackUv).r;
+      }
+      transformed.y *= 1.0 - 0.92 * trackPress;
+      `:''}
       ${kind==='grass'?'transformed.y += mix(grassGround(grassRoot.x), grassGround(grassRoot.y), grassRoot.z);':''}
       transformed *= detailCoverage;`);
     if(kind==='flowers')shader.vertexShader=shader.vertexShader.replace('#include <color_vertex>',
@@ -100,6 +114,6 @@ export function addWalkingVegetationShader(material,{focus,time,player,visibilit
         normal = normalize(vNormal);`);
     }
   };
-  material.customProgramCacheKey=()=>`${key}|walking-vegetation-v5:${kind}`;
+  material.customProgramCacheKey=()=>`${key}|walking-vegetation-v6:${kind}`;
   return material;
 }

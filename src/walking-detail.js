@@ -230,13 +230,17 @@ export function walkingDetailPlan(world,placements,focus,{cityStreets=world.city
 export function createWalkingDetail(parent,world){
   const root=new THREE.Group();root.name='walking-close-detail';root.visible=false;parent.add(root);
   const focusUniform={value:new THREE.Vector3()},timeUniform={value:0},playerUniform={value:new THREE.Vector3()},visibilityUniform={value:1};
+  const emptyTrackMask=new THREE.DataTexture(new Uint8Array(1),1,1,THREE.RedFormat,THREE.UnsignedByteType);
+  emptyTrackMask.name='walking-empty-track-mask';emptyTrackMask.needsUpdate=true;
+  const emptyTrackFrame=new THREE.Matrix4(),trackMaskUniform={value:emptyTrackMask},trackFrameUniform={value:emptyTrackFrame},trackExtentUniform={value:32};
   const batches={},pose=new THREE.Matrix4(),local=new THREE.Matrix4(),matrix=new THREE.Matrix4();
   const position=new THREE.Vector3(),scale=new THREE.Vector3(),rotation=new THREE.Quaternion(),up=new THREE.Vector3(0,1,0),color=new THREE.Color();
   for(const kind of kinds){
     const vegetation=kind==='grass'||kind==='crops'||kind==='flowers',geometry=kind==='flowers'?walkingFlowerGeometry():vegetation?walkingGrassGeometry({crop:kind==='crops'}):new THREE.IcosahedronGeometry(1,0);
     if(kind==='grass')for(let i=0;i<6;i++)geometry.setAttribute(`grassRoots${i}`,new THREE.InstancedBufferAttribute(new Float32Array(WALKING_DETAIL_LIMITS.grass*4),4).setUsage(THREE.DynamicDrawUsage));
     const material=applySceneStyle(new THREE.MeshLambertMaterial({color:0xffffff,vertexColors:kind==='flowers',flatShading:!vegetation,side:vegetation?THREE.DoubleSide:THREE.FrontSide}));
-    addWalkingVegetationShader(material,{focus:focusUniform,time:timeUniform,player:playerUniform,visibility:visibilityUniform},kind);
+    addWalkingVegetationShader(material,{focus:focusUniform,time:timeUniform,player:playerUniform,visibility:visibilityUniform,
+      trackMask:trackMaskUniform,trackFrameInverse:trackFrameUniform,trackExtent:trackExtentUniform},kind);
     const batch=new THREE.InstancedMesh(geometry,material,WALKING_DETAIL_LIMITS[kind]);batch.name=`walking-${kind}`;
     // Allocate colors even for currently empty pools, so precompilation uses
     // the same instancing shader variant that a later neighborhood needs.
@@ -253,11 +257,15 @@ export function createWalkingDetail(parent,world){
     return lines.filter(line=>line.points?.some((point,index)=>surfaceDistance(world,point,focus)<radius+Math.max(line.width??1,margin)
       ||!surfaceFor(world)&&index>0&&distanceToSegment(focus.x,focus.z,{a:line.points[index-1],b:point})<radius+Math.max(line.width??1,margin)));
   }
-  function update(focus,{placements=empty,revision=0,visible=false,visibilityWeight=1,time=0,playerPosition=focus,cityStreets=world.cityStreets??empty,railLines=world.lines??empty}={}){
+  function update(focus,{placements=empty,revision=0,visible=false,visibilityWeight=1,time=0,playerPosition=focus,cityStreets=world.cityStreets??empty,railLines=world.lines??empty,groundTracks}={}){
     if(disposed||!Number.isFinite(focus?.x)||!Number.isFinite(focus?.z))return;
     root.visible=visible;surfacePoint(world,focus.x,focus.y??0,focus.z,focusUniform.value);timeUniform.value=time;
     surfacePoint(world,playerPosition.x,playerPosition.y??0,playerPosition.z,playerUniform.value);
     visibilityUniform.value=THREE.MathUtils.clamp(visibilityWeight,0,1);
+    // The renderer owns this small texture and its stable coordinate frame.
+    // Reference changes and fading need no new vegetation or instance upload.
+    const tracks=groundTracks?.texture?.isTexture&&groundTracks?.frameInverse?.isMatrix4&&Number.isFinite(groundTracks.extent)&&groundTracks.extent>0?groundTracks:null;
+    trackMaskUniform.value=tracks?.texture??emptyTrackMask;trackFrameUniform.value=tracks?.frameInverse??emptyTrackFrame;trackExtentUniform.value=tracks?.extent??32;
     const sourceChanged=placements!==previousPlacements||revision!==previousRevision||cityStreets!==previousStreets||railLines!==previousRails;
     const moved=!Number.isFinite(lastFocus.x)||surfaceDistance(world,focus,lastFocus)>=WALKING_DETAIL_LIMITS.refreshDistance;
     if(!sourceChanged&&!moved)return;
@@ -291,6 +299,6 @@ export function createWalkingDetail(parent,world){
     lastFocus={x:focus.x,z:focus.z};
     Object.assign(stats,{builds:stats.builds+1,instances:count,ready:true});
   }
-  function dispose(){if(disposed)return;disposed=true;for(const batch of Object.values(batches)){batch.geometry.dispose();batch.material.dispose();batch.dispose();}root.removeFromParent();}
+  function dispose(){if(disposed)return;disposed=true;for(const batch of Object.values(batches)){batch.geometry.dispose();batch.material.dispose();batch.dispose();}emptyTrackMask.dispose();root.removeFromParent();}
   return {root,stats,update,dispose};
 }

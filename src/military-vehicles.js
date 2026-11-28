@@ -8,6 +8,30 @@ const smooth=value=>value*value*(3-2*value);
 // Shared GPU clips loop at one second. Wheel speed is a complete number of
 // turns in that interval; moving controls motion strength, never clip length.
 const cyclePhase=time=>((finite(time)%1+1)%1)*Math.PI*2;
+// The belt centre follows a closed path in the vehicle's [z, y] plane.
+// Positive arc distance runs forward along the ground; advancing the vehicle
+// therefore evaluates each tread's rest distance minus its wheel travel.
+export const TANK_TREAD_PATH=Object.freeze([
+  [-1.04,.018],[1.04,.018],[1.183,.17],[1.183,.39],
+  [1.04,.542],[-1.04,.542],[-1.183,.39],[-1.183,.17],[-1.04,.018],
+].map(point=>Object.freeze(point)));
+const treadSegments=TANK_TREAD_PATH.slice(0,-1).map(([z,y],i)=>{
+  const [nextZ,nextY]=TANK_TREAD_PATH[i+1],dz=nextZ-z,dy=nextY-y;
+  return{z,y,dz,dy,length:Math.hypot(dz,dy),angle:Math.atan2(-dy,dz)};
+});
+export const TANK_TREAD_LENGTH=treadSegments.reduce((sum,segment)=>sum+segment.length,0);
+export function evaluateTread(distance,out={}){
+  let remaining=((finite(distance)%TANK_TREAD_LENGTH)+TANK_TREAD_LENGTH)%TANK_TREAD_LENGTH;
+  if(remaining<1e-12||TANK_TREAD_LENGTH-remaining<1e-12)remaining=0;
+  for(let i=0;i<treadSegments.length;i++){
+    const segment=treadSegments[i];
+    if(remaining<segment.length||i===treadSegments.length-1){
+      const t=remaining/segment.length;
+      out.y=segment.y+segment.dy*t;out.z=segment.z+segment.dz*t;out.angle=segment.angle;return out;
+    }
+    remaining-=segment.length;
+  }
+}
 // Fire belongs to the caller at .18. The mechanism remains still through the
 // aim, retracts immediately after firing, then settles without an elastic bounce.
 function recoilAt(attack){
@@ -67,27 +91,62 @@ function trackGeometry(){
   geometry.rotateY(Math.PI/2);geometry.translate(-.18,0,0);return geometry;
 }
 
-function treadRibs(cube){
+function treadRibs(cube,spacing=.21){
   const pieces=[],rotation=new THREE.Quaternion(),position=new THREE.Vector3(),scale=new THREE.Vector3(.39,.035,.10),matrix=new THREE.Matrix4();
-  const points=[[-1.04,.018],[1.04,.018],[1.183,.17],[1.183,.39],[1.04,.542],[-1.04,.542],[-1.183,.39],[-1.183,.17]];
-  for(let i=0;i<points.length;i++){
-    const [az,ay]=points[i],[bz,by]=points[(i+1)%points.length],length=Math.hypot(bz-az,by-ay),count=Math.max(1,Math.round(length/.21));
-    rotation.setFromAxisAngle(new THREE.Vector3(1,0,0),Math.atan2(-(by-ay),bz-az));
+  const localPosition=cube.getAttribute('position'),localNormal=cube.getAttribute('normal'),vertexCount=localPosition.count,pose={};
+  const ribSpacing=Math.max(.05,finite(spacing,.21));
+  let start=0;
+  for(const segment of treadSegments){
+    const count=Math.max(1,Math.round(segment.length/ribSpacing));
+    rotation.setFromAxisAngle(new THREE.Vector3(1,0,0),segment.angle);
     for(let j=0;j<count;j++)for(const side of [-1,1]){
-      const t=(j+.5)/count;position.set(side*.84,ay+(by-ay)*t,az+(bz-az)*t);matrix.compose(position,rotation,scale);pieces.push(cube.clone().applyMatrix4(matrix));
+      const t=(j+.5)/count,restDistance=start+segment.length*t,track=new Float32Array(vertexCount*4);
+      position.set(side*.84,segment.y+segment.dy*t,segment.z+segment.dz*t);matrix.compose(position,rotation,scale);
+      const piece=cube.clone().applyMatrix4(matrix);
+      for(let vertex=0;vertex<vertexCount;vertex++){
+        const offset=vertex*4;track[offset]=restDistance;track[offset+1]=localPosition.getY(vertex)*scale.y;
+        track[offset+2]=localPosition.getZ(vertex)*scale.z;track[offset+3]=side;
+      }
+      piece.setAttribute('militaryTrack',new THREE.BufferAttribute(track,4));pieces.push(piece);
     }
+    start+=segment.length;
   }
-  const geometry=mergeGeometries(pieces);pieces.forEach(piece=>piece.dispose());return geometry;
+  const geometry=mergeGeometries(pieces);pieces.forEach(piece=>piece.dispose());
+  const positions=geometry.getAttribute('position'),normals=geometry.getAttribute('normal'),track=geometry.getAttribute('militaryTrack');
+  positions.setUsage(THREE.DynamicDrawUsage);normals.setUsage(THREE.DynamicDrawUsage);
+  // The same buffers are updated for standalone art. Instanced rendering keeps
+  // militaryTrack in its neutral bake and applies this curve on the GPU.
+  function update(leftTravel,rightTravel){
+    for(let first=0;first<positions.count;first+=vertexCount){
+      evaluateTread(track.getX(first)-(track.getW(first)>0?leftTravel:rightTravel),pose);
+      const cosine=Math.cos(pose.angle),sine=Math.sin(pose.angle);
+      for(let vertex=0;vertex<vertexCount;vertex++){
+        const index=first+vertex,y=track.getY(index),z=track.getZ(index),ny=localNormal.getY(vertex),nz=localNormal.getZ(vertex);
+        positions.setY(index,Math.max(.0005,pose.y+cosine*y-sine*z));positions.setZ(index,pose.z+sine*y+cosine*z);
+        normals.setXYZ(index,localNormal.getX(vertex),cosine*ny-sine*nz,sine*ny+cosine*nz);
+      }
+    }
+    positions.needsUpdate=true;normals.needsUpdate=true;
+  }
+  // Fixed conservative bounds cover every position around the belt, including
+  // ribs passing its corners, without rebuilding bounds during every pose.
+  geometry.boundingBox=new THREE.Box3(new THREE.Vector3(-1.035,0,-1.24),new THREE.Vector3(1.035,.6,1.24));
+  geometry.boundingSphere=geometry.boundingBox.getBoundingSphere(new THREE.Sphere());
+  return{geometry,update};
+}
+
+export function createTankTreadGeometry({spacing=.21}={}){
+  const cube=new THREE.BoxGeometry(1,1,1),{geometry}=treadRibs(cube,spacing);cube.dispose();return geometry;
 }
 
 /** Compact painted armor with a readable turret and continuous track outlines.
- * Every supplied material remains owned by the caller; pose only changes rigid
- * transforms so the same rig can be sampled into an instanced animation atlas. */
+ * Every supplied material remains owned by the caller. Tread buffers move in
+ * place; zero wheel travel preserves the neutral instanced-animation bake. */
 export function createTankArt(parent,{palette}={}){
   const b=builder(parent,'tank',palette),{root,group,box,plate,round}=b;
   const track=b.own(trackGeometry());
   for(const side of [-1,1])b.part(root,side<0?'tank-track-right':'tank-track-left',track,'rubber',side*.84,0,0);
-  b.part(root,'tank-tread-ribs',b.own(treadRibs(b.cube)),'graphite',0,0,0);
+  const treads=treadRibs(b.cube);b.part(root,'tank-tread-ribs',b.own(treads.geometry),'graphite',0,0,0);
   const wheels=[];
   for(const side of [-1,1])for(let i=0;i<3;i++){
     const wheel=group(`tank-wheel-${side<0?'right':'left'}-${i}`,root,side*.99,.28,(i-1)*.76);wheels.push(wheel);
@@ -125,12 +184,14 @@ export function createTankArt(parent,{palette}={}){
   plate(barrel,'tank-muzzle-block','dark',0,0,1.405,.215,.20,.21);
   round(barrel,'tank-bore','graphite',0,0,1.513,.052,.012,'z');
   const muzzle=group('tank-muzzle',barrel,0,0,1.52);muzzle.userData.projectile='shell';
-  function pose({time=0,moving=0,attack=0,aimYaw=0,elevation=0}={}){
+  function pose({time=0,moving=0,attack=0,aimYaw=0,elevation=0,leftTravel,rightTravel}={}){
     if(b.disposed)return;
     const motion=clamp(moving,0,1),phase=cyclePhase(time),recoil=recoilAt(attack);
     hull.position.y=Math.sin(phase*2)*.006*motion;hull.position.z=-.045*recoil;
     hull.rotation.x=-.026*recoil;turret.rotation.y=finite(aimYaw);pitch.rotation.x=-clamp(elevation,-.22,.65);barrel.position.z=-.21*recoil;
-    for(const wheel of wheels)wheel.rotation.x=motion>0?phase*2:0;
+    const wheelTravel=motion>0?phase*2*.232:0,treadTravel=motion>0?phase/(Math.PI*2)*TANK_TREAD_LENGTH:0;
+    for(const wheel of wheels)wheel.rotation.x=finite(wheel.position.x>0?leftTravel:rightTravel,wheelTravel)/.232;
+    treads.update(finite(leftTravel,treadTravel),finite(rightTravel,treadTravel));
   }
   pose();return{root,muzzle,pose,dispose:b.dispose};
 }
@@ -180,12 +241,12 @@ export function createArtilleryArt(parent,{palette}={}){
   const muzzle=group('artillery-muzzle',barrel,0,0,1.233);muzzle.userData.projectile='arc';
   round(aim,'artillery-adjustment-wheel','dark',-.36,.04,-.24,.115,.045,'x');
   box(aim,'artillery-crank','trim',-.398,.11,-.24,.033,.035,.12);
-  function pose({time=0,moving=0,attack=0,aimYaw=0,elevation=.55}={}){
+  function pose({time=0,moving=0,attack=0,aimYaw=0,elevation=.55,leftTravel,rightTravel}={}){
     if(b.disposed)return;
     const recoil=recoilAt(attack),phase=cyclePhase(time),motion=clamp(moving,0,1);
     carriage.position.z=-.085*recoil;carriage.scale.y=1-.025*recoil;
     aim.rotation.y=finite(aimYaw);pitch.rotation.x=-clamp(elevation,-.08,1.3);barrel.position.z=-.27*recoil;
-    for(const wheel of wheels)wheel.rotation.x=motion>0?phase:0;
+    for(const wheel of wheels)wheel.rotation.x=finite(wheel.position.x>0?leftTravel:rightTravel,motion>0?phase*.36:0)/.36;
   }
   pose();return{root,muzzle,pose,dispose:b.dispose};
 }

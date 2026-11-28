@@ -19,12 +19,12 @@ export function createTpsCameraState(){
       if((unit.shotSequence??0)!==sequence){sequence=unit.shotSequence??0;fireHold=.3;side=Math.sin(sequence*2.39996);kick=Math.min(.045,kick+({soldier:.007,tank:.026,artillery:.032,helicopter:0}[kind]??0));}
       if(dt>0){
         if(input.fire)fireHold=.3;else fireHold=Math.max(0,fireHold-dt);
-        const target=kind==='artillery'?(fireHold>0?.35:0):input.aim?1:fireHold>0?.38:0;
+        const target=kind==='artillery'?(!overhead&&fireHold>0?.35:0):input.aim?1:fireHold>0?.38:0;
         blend=mix(blend,target,1-Math.exp(-12*dt));top=mix(top,Number(overhead),1-Math.exp(-7*dt));kick*=Math.exp(-17*dt);
       }
       const p=TPS_CAMERA[kind]??TPS_CAMERA.soldier,a=p.aim;
       return{distance:mix(p.distance,a.distance,blend),height:mix(p.height,a.height,blend),shoulder:mix(p.shoulder,a.shoulder,blend),
-        fov:mix(mix(54,a.fov,blend),ARTILLERY_OVERHEAD.fov,top),blend,top,overhead,recoil:motionReduced?0:kick,yawKick:motionReduced?0:kick*side*.28};
+        fov:mix(mix(54,a.fov,blend),ARTILLERY_OVERHEAD.fov,top),blend,top,overhead,recoil:motionReduced||overhead?0:kick*(1-top),yawKick:motionReduced||overhead?0:kick*side*.28*(1-top)};
     },
     get overhead(){return overhead;},get blend(){return blend;},
     leave(){overhead=false;},

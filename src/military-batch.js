@@ -4,6 +4,7 @@ import {createMilitaryPalette,militaryColors} from './military-palette.js';
 import {applySceneStyle} from './scene-style.js';
 import {MILITARY_WEAPONS,getMilitaryMuzzle,getMilitaryForward} from './military-kinematics.js';
 import {surfacePoint,rigidSurfacePoseMatrix,chartHeadingForSurface} from './world-surface.js';
+import {TANK_TREAD_PATH,TANK_TREAD_LENGTH,createTankTreadGeometry} from './military-vehicles.js';
 
 const FRAMES=48,CLIPS=4,PAINT=['body','light','dark','roof','accent','trim'];
 const matrix=new THREE.Matrix4(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
@@ -28,12 +29,13 @@ function silhouette(parent,kind,palette){
     for(const x of [-.07,.07]){const leg=joint('soldier-leg',body,[x,.27,0]);part(0,-.13,0,.08,.26,.12,'dark',box,leg);legs.push(leg);}
     localPart(pitch,spec.pitchPivot,spec.muzzle[0],spec.muzzle[1],spec.muzzle[2]-.194,.06,.07,.388,'graphite');
   }else if(kind==='tank'){
-    for(const x of [-.74,.74])part(x,.30,0,.43,.54,2.72,'rubber');
+    for(const x of [-.84,.84])part(x,.28,0,.36,.56,2.4,'rubber');
+    const ribs=createTankTreadGeometry({spacing:.48});geometries.push(ribs);part(0,0,0,1,1,1,'graphite',ribs);
     part(0,.69,0,1.78,.47,2.50,'body');const{aim,pitch}=weapon(body);
     localPart(aim,spec.yawPivot,0,1.12,-.08,1.13,.46,1.21,'roof');localPart(pitch,spec.pitchPivot,0,1.15,1.10,.16,.16,1.46,'dark');
     localPart(pitch,spec.pitchPivot,0,1.15,1.79,.22,.21,.20,'steel');
   }else if(kind==='artillery'){
-    for(const x of [-.60,.60]){const wheel=part(x,.33,-.1,.30,.18,.30,'rubber',cylinder);wheel.rotation.z=Math.PI/2;part(x*.6,.14,-.85,.13,.19,1.45,'dark');}
+    for(const x of [-.65,.65]){const wheelRoot=joint(`artillery-wheel-${x<0?'right':'left'}`,body,[x,.36,0]);const wheel=part(0,0,0,.36,.19,.36,'rubber',cylinder,wheelRoot);wheel.rotation.z=Math.PI/2;part(x<0?-.11:.11,0,0,.025,.5,.06,'steel',box,wheelRoot);part(x*.6,.14,-.85,.13,.19,1.45,'dark');}
     const {aim,pitch}=weapon(body);localPart(aim,spec.yawPivot,0,1.06,.10,.96,.50,.22,'body');localPart(pitch,spec.pitchPivot,0,1.15,.8665,.15,.15,1.233,'dark');
   }else{
     part(0,.73,.1,.89,.86,1.60,'body');part(0,.83,.84,.72,.54,.55,'glass');part(0,.80,-1.42,.20,.19,1.65,'dark');
@@ -60,31 +62,37 @@ export function compileMilitaryRig(kind,{low=false,frames=FRAMES}={}){
   const palette=createMilitaryPalette('teal'),parent=new THREE.Group();
   const art=low?silhouette(parent,kind,palette.materials):createMilitaryAsset(parent,{kind,palette:palette.materials});
   const nodes=[],meshes=[];art.root.traverse(node=>{nodes.push(node);if(node.isMesh)meshes.push(node);});
-  const reset=()=>{art.pose({time:0,moving:0,sprinting:false,attack:0,aimYaw:0,elevation:0});art.root.updateMatrixWorld(true);};reset();
+  const reset=()=>{art.pose({time:0,moving:0,sprinting:false,attack:0,aimYaw:0,elevation:0,leftTravel:0,rightTravel:0});art.root.updateMatrixWorld(true);};reset();
   const baseline=nodes.map(node=>node.matrix.clone()),animated=new Set();
   for(const pose of [{time:.19,moving:1,attack:0},{time:.63,moving:1,attack:0},{time:.13,moving:1,sprinting:true,attack:0},{time:.43,moving:1,sprinting:true,attack:0},{time:.13,attack:.18},{time:.25,attack:.3},{time:.31,attack:.55}]){
-    art.pose({moving:0,sprinting:false,attack:0,aimYaw:0,elevation:0,...pose});art.root.updateMatrixWorld(true);
+    art.pose({moving:0,sprinting:false,attack:0,aimYaw:0,elevation:0,leftTravel:0,rightTravel:0,...pose});art.root.updateMatrixWorld(true);
     nodes.forEach((node,i)=>{if(node!==art.root&&node.matrix.elements.some((v,j)=>Math.abs(v-baseline[i].elements[j])>1e-7))animated.add(node);});
   }
   reset();const bones=[art.root,...animated],indices=new Map(bones.map((node,i)=>[node,i]));
-  const positions=[],normals=[],colors=[],paints=[],boneIds=[],joints=[],inverse=new THREE.Matrix4(),local=new THREE.Matrix4(),restPoint=new THREE.Vector3();
+  const positions=[],normals=[],colors=[],paints=[],boneIds=[],joints=[],tracks=[],indicesData=[],inverse=new THREE.Matrix4(),local=new THREE.Matrix4(),restPoint=new THREE.Vector3();
   for(const mesh of meshes){
     let bone=mesh;while(!indices.has(bone))bone=bone.parent;
     inverse.copy(bone.matrixWorld).invert();local.multiplyMatrices(inverse,mesh.matrixWorld);
     const geometry=mesh.geometry.index?mesh.geometry.toNonIndexed():mesh.geometry.clone();geometry.applyMatrix4(local);
-    let yaw=0,pitch=0,offset=0;
+    let yaw=0,pitch=0,offset=0,wheel=null;
     for(let ancestor=mesh;ancestor&&ancestor!==art.root;ancestor=ancestor.parent){
+      if(new RegExp(`^${kind}-wheel-(?:left|right)(?:-|$)`).test(ancestor.name)&&ancestor.isGroup)wheel=ancestor;
       if(ancestor.name.startsWith(`${kind}-aim`)){yaw=1;if(kind==='helicopter'&&ancestor.name.endsWith('right'))offset=1.64;}
       if(ancestor.name.startsWith(`${kind}-elevation`)||ancestor.name==='soldier-rifle')pitch=1;
     }
     const arm=kind==='soldier'&&/^soldier-(?:right|left)-arm$/.test(mesh.name);
-    const p=geometry.attributes.position,n=geometry.attributes.normal;let group=0;
+    const p=geometry.attributes.position,n=geometry.attributes.normal,track=geometry.attributes.militaryTrack;
+    if(wheel)restPoint.setFromMatrixPosition(wheel.matrixWorld).applyMatrix4(inverse);
+    let group=0;
     for(let i=0;i<p.count;i++){
       while(group<geometry.groups.length-1&&i>=geometry.groups[group].start+geometry.groups[group].count)group++;
       const material=Array.isArray(mesh.material)?mesh.material[geometry.groups[group]?.materialIndex??0]:mesh.material;
       const paint=PAINT.findIndex(role=>palette.materials[role]===material);
       positions.push(p.getX(i),p.getY(i),p.getZ(i));normals.push(n.getX(i),n.getY(i),n.getZ(i));
-      colors.push(material.color.r,material.color.g,material.color.b);paints.push(paint);boneIds.push(indices.get(bone));
+      colors.push(material.color.r,material.color.g,material.color.b);paints.push(paint);boneIds.push(indices.get(bone));indicesData.push(paint,indices.get(bone));
+      if(track)tracks.push(track.getX(i),track.getY(i),track.getZ(i),track.getW(i));
+      else if(wheel)tracks.push(-1,restPoint.y,restPoint.z,(wheel.name.includes('left')?1:-1)*(kind==='tank'?2:3));
+      else tracks.push(0,0,0,0);
       let bend=pitch;
       if(arm){
         // Keep the shoulder planted while the mitten follows the pitched
@@ -98,17 +106,17 @@ export function compileMilitaryRig(kind,{low=false,frames=FRAMES}={}){
     geometry.dispose();
   }
   const geometry=new THREE.BufferGeometry();
-  for(const [name,data,size]of [['position',positions,3],['normal',normals,3],['color',colors,3],['militaryPaint',paints,1],['militaryBone',boneIds,1],['militaryJoints',joints,3]])geometry.setAttribute(name,new THREE.Float32BufferAttribute(data,size));
+  for(const [name,data,size]of [['position',positions,3],['normal',normals,3],['color',colors,3],['militaryPaint',paints,1],['militaryBone',boneIds,1],['militaryJoints',joints,3],['militaryTrack',tracks,4],['militaryIndex',indicesData,2]])geometry.setAttribute(name,new THREE.Float32BufferAttribute(data,size));
   const width=bones.length*4,height=frames*CLIPS,data=new Float32Array(width*height*4),bounds=new THREE.Box3(),point=new THREE.Vector3();
   for(let clip=0;clip<CLIPS;clip++)for(let frame=0;frame<frames;frame++){
-    const t=frame/(frames-1);art.pose({time:t,moving:clip===1||clip===2?1:0,sprinting:clip===2,attack:clip===3?t:0,aimYaw:0,elevation:0});art.root.updateMatrixWorld(true);
+    const t=frame/(frames-1);art.pose({time:t,moving:clip===1||clip===2?1:0,sprinting:clip===2,attack:clip===3?t:0,aimYaw:0,elevation:0,leftTravel:0,rightTravel:0});art.root.updateMatrixWorld(true);
     for(let bone=0;bone<bones.length;bone++)bones[bone].matrixWorld.toArray(data,((clip*frames+frame)*bones.length+bone)*16);
     // Include animated bounds, not only the neutral figure (rotors and recoil).
     for(let i=0;i<positions.length/3;i++){
       point.fromArray(positions,i*3).applyMatrix4(bones[boneIds[i]].matrixWorld);bounds.expandByPoint(point);
     }
   }
-  art.pose({time:.18,moving:0,attack:.18,aimYaw:0,elevation:0});art.root.updateMatrixWorld(true);
+  art.pose({time:.18,moving:0,attack:.18,aimYaw:0,elevation:0,leftTravel:0,rightTravel:0});art.root.updateMatrixWorld(true);
   const muzzle=art.muzzle.getWorldPosition(new THREE.Vector3());
   const texture=new THREE.DataTexture(data,width,height,THREE.RGBAFormat,THREE.FloatType);texture.needsUpdate=true;texture.magFilter=texture.minFilter=THREE.NearestFilter;texture.generateMipmaps=false;
   geometry.boundingBox=bounds;geometry.boundingSphere=bounds.getBoundingSphere(new THREE.Sphere());
@@ -121,14 +129,31 @@ export function compileMilitaryRig(kind,{low=false,frames=FRAMES}={}){
 function animateMaterial(material,rig,time,duration,{depth=false}={}){
   const weapon=MILITARY_WEAPONS[rig.kind],vector=a=>`vec3(${a.map(v=>Number(v).toFixed(6)).join(',')})`;
   const previous=material.onBeforeCompile;
+  // Closed belt evaluation is generated once, shared by color and depth shaders.
+  let cumulative=0;const segments=TANK_TREAD_PATH.slice(0,-1).map(([z,y],i)=>{
+    const [nz,ny]=TANK_TREAD_PATH[i+1],length=Math.hypot(nz-z,ny-y),start=cumulative;cumulative+=length;
+    return `if(d<${cumulative.toFixed(9)}){float t=(d-${start.toFixed(9)})/${length.toFixed(9)};return vec3(${y.toFixed(9)}+${(ny-y).toFixed(9)}*t,${z.toFixed(9)}+${(nz-z).toFixed(9)}*t,${Math.atan2(y-ny,nz-z).toFixed(9)});}`;
+  }).join('');
   material.onBeforeCompile=(shader,renderer)=>{
     previous.call(material,shader,renderer);Object.assign(shader.uniforms,{militaryTime:time,militaryClips:{value:rig.texture}});
-    shader.vertexShader=`attribute float militaryBone; attribute vec3 militaryState; attribute vec3 militaryJoints; attribute vec4 militaryAim;
+    shader.vertexShader=`attribute vec2 militaryIndex; attribute vec3 militaryState; attribute vec3 militaryJoints; attribute vec4 militaryAim; attribute vec4 militaryTrack; attribute vec2 militaryTravel;
       uniform float militaryTime; uniform sampler2D militaryClips; mat4 militaryRig;
-      ${depth?'':'attribute float militaryPaint; attribute vec3 militaryBody; attribute vec3 militaryLight; attribute vec3 militaryDark;'}
+      ${depth?'':'attribute vec3 militaryColors; vec3 militaryColor(float p){return vec3(floor(p/65536.0),mod(floor(p/256.0),256.0),mod(p,256.0))/255.0;}'}
       vec3 militaryRotateX(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(p.x,c*p.y-s*p.z,s*p.y+c*p.z);}
       vec3 militaryRotateY(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x+s*p.z,p.y,c*p.z-s*p.x);}
       vec3 militaryRotateZ(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.y,s*p.x+c*p.y,p.z);}
+      vec3 militaryBelt(float distance){float d=mod(distance,${TANK_TREAD_LENGTH.toFixed(9)});${segments}return vec3(.018,-1.04,0.0);}
+      float militaryWheelTravel(){return militaryTrack.w>0.0?militaryTravel.x:militaryTravel.y;}
+      vec3 militaryTrackPoint(vec3 p){
+        float type=abs(militaryTrack.w);if(type<.5)return p;
+        if(type<1.5){vec3 tread=militaryBelt(militaryTrack.x-militaryWheelTravel());vec3 v=militaryRotateX(vec3(0.0,militaryTrack.y,militaryTrack.z),tread.z);p.y=max(.0005,tread.x+v.y);p.z=tread.y+v.z;return p;}
+        vec3 pivot=vec3(p.x,militaryTrack.y,militaryTrack.z);return militaryRotateX(p-pivot,militaryWheelTravel()/(type<2.5?.232:.36))+pivot;
+      }
+      vec3 militaryTrackNormal(vec3 n){
+        float type=abs(militaryTrack.w);if(type<.5)return n;
+        float angle=type<1.5?militaryBelt(militaryTrack.x-militaryWheelTravel()).z-militaryBelt(militaryTrack.x).z:militaryWheelTravel()/(type<2.5?.232:.36);
+        return militaryRotateX(n,angle);
+      }
       vec3 militaryArticulate(vec3 p){
         vec3 pitchPivot=${vector(weapon.pitchPivot)}+vec3(militaryJoints.z,0.0,0.0);
         vec3 yawPivot=${vector(weapon.yawPivot)}+vec3(militaryJoints.z,0.0,0.0);
@@ -141,7 +166,7 @@ function animateMaterial(material,rig,time,duration,{depth=false}={}){
         n=mix(n,militaryRotateY(n,militaryAim.x),militaryJoints.x);
         return militaryRotateX(militaryRotateZ(n,militaryAim.w),militaryAim.z);
       }
-      mat4 militaryFrame(float row){float x=militaryBone*4.0;
+      mat4 militaryFrame(float row){float x=militaryIndex.y*4.0;
         return mat4(texture2D(militaryClips,vec2((x+.5)/${rig.width}.0,(row+.5)/${rig.height}.0)),
           texture2D(militaryClips,vec2((x+1.5)/${rig.width}.0,(row+.5)/${rig.height}.0)),
           texture2D(militaryClips,vec2((x+2.5)/${rig.width}.0,(row+.5)/${rig.height}.0)),
@@ -162,16 +187,17 @@ function animateMaterial(material,rig,time,duration,{depth=false}={}){
         return pose;}
       \n`+shader.vertexShader;
     if(!depth)shader.vertexShader=shader.vertexShader.replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
-      militaryRig=militaryPose();objectNormal=militaryArticulateNormal(mat3(militaryRig)*objectNormal);`);
+      militaryRig=militaryPose();objectNormal=militaryArticulateNormal(mat3(militaryRig)*militaryTrackNormal(objectNormal));`);
     shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-      ${depth?'militaryRig=militaryPose();':''}transformed=militaryArticulate((militaryRig*vec4(transformed,1.0)).xyz);`);
+      ${depth?'militaryRig=militaryPose();':''}transformed=militaryArticulate((militaryRig*vec4(militaryTrackPoint(transformed),1.0)).xyz);`);
     if(!depth)shader.vertexShader=shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
-      if(militaryPaint>-.5){
-        vColor.rgb=militaryPaint<.5?militaryBody:militaryPaint<1.5?militaryLight:militaryPaint<2.5?militaryDark:
-          militaryPaint<3.5?mix(militaryBody,militaryDark,.30):militaryPaint<4.5?mix(militaryBody,militaryLight,.22):vec3(.83,.85,.77);
+      if(militaryIndex.x>-.5){
+        vec3 militaryBody=militaryColor(militaryColors.x),militaryLight=militaryColor(militaryColors.y),militaryDark=militaryColor(militaryColors.z);
+        vColor.rgb=militaryIndex.x<.5?militaryBody:militaryIndex.x<1.5?militaryLight:militaryIndex.x<2.5?militaryDark:
+          militaryIndex.x<3.5?mix(militaryBody,militaryDark,.30):militaryIndex.x<4.5?mix(militaryBody,militaryLight,.22):vec3(.83,.85,.77);
       }`);
   };
-  material.customProgramCacheKey=()=>`military-rig-motion-v3:${rig.kind}:${rig.width}:${rig.height}:${duration}:${depth}`;
+  material.customProgramCacheKey=()=>`military-rig-motion-v5:${rig.kind}:${rig.width}:${rig.height}:${duration}:${depth}`;
   return material;
 }
 
@@ -179,6 +205,7 @@ function animateMaterial(material,rig,time,duration,{depth=false}={}){
  * animation advances one uniform. LOD/culling repacks at most six times a second. */
 export function createMilitaryBatch(parent,{capacity=2048,world}={}){
   if(!Number.isSafeInteger(capacity)||capacity<1||capacity>8192)throw new RangeError('Military capacity must be 1–8192');
+  const packedColor=c=>(Math.round(THREE.MathUtils.clamp(c.r,0,1)*255)*65536+Math.round(THREE.MathUtils.clamp(c.g,0,1)*255)*256+Math.round(THREE.MathUtils.clamp(c.b,0,1)*255));
   const root=new THREE.Group();root.name='military-assets';parent.add(root);
   const time={value:0},batches=[],byKind=new Map(),units=[],lookup=new Map(),colorCache=new Map();
   let disposed=false,dirty=true,lodAt=-Infinity,poseWrites=0,uploads=0,lastCamera=null,lastHeight=0,lastDetail=false;
@@ -187,7 +214,8 @@ export function createMilitaryBatch(parent,{capacity=2048,world}={}){
     const pair=[];
     for(const low of [false,true]){
       const rig=compileMilitaryRig(kind,{low}),geometry=rig.geometry;
-      for(const name of ['militaryState','militaryBody','militaryLight','militaryDark'])geometry.setAttribute(name,new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(THREE.DynamicDrawUsage));
+      for(const name of ['militaryState','militaryBody','militaryColors'])geometry.setAttribute(name,new THREE.InstancedBufferAttribute(new Float32Array(capacity*3),3).setUsage(THREE.DynamicDrawUsage));
+      geometry.setAttribute('militaryTravel',new THREE.InstancedBufferAttribute(new Float32Array(capacity*2),2).setUsage(THREE.DynamicDrawUsage));
       geometry.setAttribute('militaryAim',new THREE.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(THREE.DynamicDrawUsage));
       const material=animateMaterial(applySceneStyle(new THREE.MeshStandardMaterial({name:`${kind}-${low?'far':'near'}`,vertexColors:true,roughness:1,flatShading:true})),rig,time,MILITARY_ART[kind].attackDuration);
       const mesh=new THREE.InstancedMesh(geometry,material,capacity);mesh.name=material.name;mesh.count=0;mesh.frustumCulled=false;mesh.castShadow=!low;mesh.receiveShadow=true;mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -204,18 +232,18 @@ export function createMilitaryBatch(parent,{capacity=2048,world}={}){
       const invalid=[];
       if(unit?.id==null||ids.has(unit.id))invalid.push('id');if(!MILITARY_KINDS.includes(unit?.kind))invalid.push('kind');
       for(const key of ['x','y','z'])if(!Number.isFinite(unit?.[key]))invalid.push(key);
-      for(const key of ['heading','aimYaw','elevation','pitch','roll'])if(!Number.isFinite(unit?.[key]??0))invalid.push(key);
+      for(const key of ['heading','aimYaw','elevation','pitch','roll','leftTravel','rightTravel'])if(!Number.isFinite(unit?.[key]??0))invalid.push(key);
       if(!Number.isFinite(unit?.scale??1)||(unit?.scale??1)<=0)invalid.push('scale');
       if(invalid.length)throw new TypeError(`Invalid military unit ${String(unit?.id??'<missing>')}: ${invalid.join(', ')}`);
       ids.add(unit.id);shades(unit.team);
     }
     const attacks=new Map(units.map(unit=>[unit.id,unit.attackStart]));units.length=0;lookup.clear();
-    for(const unit of values){const record={...unit,heading:unit.heading??0,aimYaw:unit.aimYaw??0,elevation:unit.elevation??MILITARY_WEAPONS[unit.kind].restElevation,pitch:unit.pitch??0,roll:unit.roll??0,scale:unit.scale??1,moving:unit.moving?1:0,sprinting:!!unit.sprinting,phase:Number.isFinite(unit.phase)?unit.phase:0,attackStart:attacks.get(unit.id)??-100,batch:null,slot:-1,colors:shades(unit.team)};units.push(record);lookup.set(record.id,record);}dirty=true;
+    for(const unit of values){const record={...unit,heading:unit.heading??0,aimYaw:unit.aimYaw??0,elevation:unit.elevation??MILITARY_WEAPONS[unit.kind].restElevation,pitch:unit.pitch??0,roll:unit.roll??0,scale:unit.scale??1,leftTravel:unit.leftTravel??0,rightTravel:unit.rightTravel??0,moving:unit.moving?1:0,sprinting:!!unit.sprinting,phase:Number.isFinite(unit.phase)?unit.phase:0,attackStart:attacks.get(unit.id)??-100,batch:null,slot:-1,colors:shades(unit.team)};units.push(record);lookup.set(record.id,record);}dirty=true;
   }
   function setPose(id,pose){
     const unit=lookup.get(id);if(disposed||!unit)return false;
-    for(const key of ['x','y','z','heading','scale','aimYaw','elevation','pitch','roll'])if(pose[key]!==undefined&&(!Number.isFinite(pose[key])||key==='scale'&&pose[key]<=0))return false;
-    for(const key of ['x','y','z','heading','scale','moving','sprinting','shotSequence','aimYaw','elevation','pitch','roll'])if(pose[key]!==undefined)unit[key]=key==='moving'?Number(!!pose[key]):pose[key];dirty=true;return true;
+    for(const key of ['x','y','z','heading','scale','aimYaw','elevation','pitch','roll','leftTravel','rightTravel'])if(pose[key]!==undefined&&(!Number.isFinite(pose[key])||key==='scale'&&pose[key]<=0))return false;
+    for(const key of ['x','y','z','heading','scale','moving','sprinting','shotSequence','aimYaw','elevation','pitch','roll','leftTravel','rightTravel'])if(pose[key]!==undefined)unit[key]=key==='moving'?Number(!!pose[key]):pose[key];dirty=true;return true;
   }
   function setColor(id,team){const unit=lookup.get(id);if(disposed||!unit)return false;unit.colors=shades(team);unit.team=team;dirty=true;return true;}
   function attack(id){
@@ -259,9 +287,11 @@ export function createMilitaryBatch(parent,{capacity=2048,world}={}){
       mesh.setMatrixAt(i,matrix);poseWrites++;
       mesh.geometry.attributes.militaryState.setXYZ(i,unit.moving?(unit.sprinting?2:1):0,unit.phase,unit.attackStart);
       mesh.geometry.attributes.militaryAim.setXYZW(i,unit.aimYaw,unit.elevation,unit.pitch,unit.roll);
-      for(const [role,name]of [['body','militaryBody'],['light','militaryLight'],['dark','militaryDark']]){const color=unit.colors[role];mesh.geometry.attributes[name].setXYZ(i,color.r,color.g,color.b);}
+      mesh.geometry.attributes.militaryTravel.setXY(i,unit.leftTravel,unit.rightTravel);
+      const color=unit.colors.body;mesh.geometry.attributes.militaryBody.setXYZ(i,color.r,color.g,color.b);
+      mesh.geometry.attributes.militaryColors.setXYZ(i,packedColor(color),packedColor(unit.colors.light),packedColor(unit.colors.dark));
     }
-    for(const batch of batches){batch.mesh.count=batch.count;batch.mesh.visible=batch.count>0;if(!batch.count)continue;batch.mesh.instanceMatrix.needsUpdate=true;for(const name of ['militaryState','militaryBody','militaryLight','militaryDark','militaryAim'])batch.mesh.geometry.attributes[name].needsUpdate=true;uploads++;}
+    for(const batch of batches){batch.mesh.count=batch.count;batch.mesh.visible=batch.count>0;if(!batch.count)continue;batch.mesh.instanceMatrix.needsUpdate=true;for(const name of ['militaryState','militaryBody','militaryColors','militaryAim','militaryTravel'])batch.mesh.geometry.attributes[name].needsUpdate=true;uploads++;}
   }
   function stats(){return {units:units.length,visible:batches.reduce((n,b)=>n+b.count,0),near:batches.filter(b=>!b.low).reduce((n,b)=>n+b.count,0),far:batches.filter(b=>b.low).reduce((n,b)=>n+b.count,0),drawCalls:batches.filter(b=>b.count).length,triangles:batches.reduce((n,b)=>n+b.count*b.rig.triangles,0),poseWrites,uploads,capacity,
     animationBytes:batches.reduce((n,b)=>n+b.rig.texture.image.data.byteLength,0),disposed};}

@@ -299,8 +299,8 @@ async function loadWorld(input={}){
     if(walkSpawn)walkingDetail.update(walkSpawn,{visible:false});
     canvas.dataset.cities=String(model.cities.length);canvas.dataset.trains=String(trains.length);
     canvas.dataset.surface=surfaceFor(model)?'sphere':'plane';
-    if(model.gameplay?.training)canvas.setAttribute('aria-label','Combat test range. Keys 1–4 switch directly between infantry, tank, artillery and helicopter. Q opens the unit roster. WASD moves; mouse or arrow keys aim the crosshair; left click fires. Hold right click for sights; artillery right click toggles overhead targeting. Space jumps and Shift runs as infantry. V switches between ground and overview. Enemy targets reset after three seconds.');
-    else if(settlement)canvas.setAttribute('aria-label','Team match. V changes between field control and map command; Q chooses a unit. WASD moves, mouse or arrow keys aim the crosshair, left click fires, E harvests, B builds, and Space jumps as infantry. Railway settlement. Explore on foot, build your town, and connect directed railway circuits. Select tracks in overview to add trains. Recruit infantry, tanks, artillery and helicopters with 1–4. Drag to select units in overview, then right-click to move or attack. Middle-drag or WASD moves the strategy camera.');
+    if(model.gameplay?.training)canvas.setAttribute('aria-label','Combat test range. Keys 1–4 switch directly between infantry, tank, artillery and helicopter. Q opens the unit roster. WASD moves; mouse or arrow keys aim the crosshair; left click fires. Hold right click for sights; artillery right click toggles overhead targeting. Space jumps and Shift runs as infantry. Tanks use W/S forward and reverse, A/D steering. Helicopters use Space to climb and Shift to descend. V switches between ground and overview. Enemy targets reset after three seconds.');
+    else if(settlement)canvas.setAttribute('aria-label','Team match. V changes between field control and map command; Q chooses a unit. WASD moves, mouse or arrow keys aim the crosshair, left click fires, E harvests, B builds, and Space jumps as infantry. Tanks use W/S forward and reverse, A/D steering. Helicopters use Space to climb and Shift to descend. Railway settlement. Explore on foot, build your town, and connect directed railway circuits. Select tracks in overview to add trains. Recruit infantry, tanks, artillery and helicopters with 1–4. Drag to select units in overview, then right-click to move or attack. Middle-drag or WASD moves the strategy camera.');
     else canvas.setAttribute('aria-label',artCanvasDescription);
     if(document.activeElement===document.body)canvas.focus({preventScroll:true});
     if(loopGameplay()){
@@ -420,7 +420,7 @@ function frame(now){
     if(military?.matchMode&&military.renderUnit&&!characterTransition.active)walker.followUnit(military.renderUnit,0);
     if(walker?.initialized)walker.root.visible=true;
     if(groundFocus)walkingDetail.update(groundFocus,{placements:settlement?.placements??detail.placements,revision:settlement?.placementRevision??detail.placementRevision,
-      cityStreets:settlement?.cityStreets??detail.cityStreets,railLines:settlement?.railwayLines??model.lines,
+      cityStreets:settlement?.cityStreets??detail.cityStreets,railLines:settlement?.railwayLines??model.lines,groundTracks:military?.art.groundTracks,
       visible:walkingWeight>.001,visibilityWeight:walkingWeight,time,night:daylight.night});
     // Shader compilation alone does not upload hidden instance attributes.
     // Allocate these fixed GPU pools during startup, before the first dolly.

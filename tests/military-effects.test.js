@@ -17,6 +17,37 @@ function renderState(root){
 function positionAt(mesh,index=0){const matrix=new Matrix4();mesh.getMatrixAt(index,matrix);return new Vector3().setFromMatrixPosition(matrix);}
 const near=(a,b,tolerance=1e-5)=>assert.ok(Math.abs(a-b)<tolerance,`${a} differs from ${b}`);
 
+test('vehicle imprints and grass flattening share placement, fade and a bounded reusable mask',()=>{
+  const f=fixture({maxMarks:2,maxParticles:0}),frame=new Matrix4(),tracks=f.effects.groundTracks,texture=tracks.texture,data=texture.image.data;
+  try{
+    f.effects.contact({kind:'vehicle-track',position:{x:4,y:0,z:2},heading:Math.PI/2,width:1,length:3,life:6,dust:false});
+    f.effects.update(0);f.effects.updateGroundTracks(frame);
+    const marks=f.root.getObjectByName('military-marks'),pose=new Matrix4();marks.getMatrixAt(0,pose);
+    near(positionAt(marks).x,4);near(positionAt(marks).z,2);
+    const scale=new Vector3().setFromMatrixScale(pose);near(scale.x,.5);near(scale.z,1.5);
+    const pixel=(x,z)=>data[Math.floor((z+32)*4)*256+Math.floor((x+32)*4)];
+    assert.ok(pixel(4,2)>150);assert.ok(pixel(5,2)>150,'mask follows the rotated long axis');assert.equal(pixel(4,3),0,'mask does not flatten the chassis-width surroundings');
+    const initial=pixel(4,2),revision=tracks.revision;f.effects.update(.04);f.effects.updateGroundTracks(frame);assert.equal(tracks.revision,revision,'texture uploads are limited to 10Hz');
+    f.effects.update(2.96);f.effects.updateGroundTracks(frame);assert.ok(pixel(4,2)>0&&pixel(4,2)<initial*.3,'grass recovers with the same quadratic mark fade');
+    f.effects.update(3.1);f.effects.updateGroundTracks(frame);assert.ok(data.every(value=>value===0));assert.equal(marks.count,0);assert.equal(tracks.texture,texture);assert.equal(texture.image.data,data);
+    for(let i=0;i<20;i++)f.effects.contact({kind:'vehicle-track',position:{x:i,y:0,z:0},dust:false});
+    f.effects.update(0);f.effects.updateGroundTracks(frame);assert.equal(marks.count,2);assert.equal(data.length,256*256);assert.equal(f.effects.stats.drawCalls,1);
+    f.effects.clear();f.effects.updateGroundTracks(frame);assert.ok(data.every(value=>value===0),'clearing effects also clears persistent flattened grass');
+  }finally{f.dispose();}
+});
+
+test('ground-track masks agree in flat and rotated globe-local frames',()=>{
+  const a=fixture({maxParticles:0}),b=fixture({maxParticles:0});
+  try{
+    const frame=new Matrix4().makeRotationY(.7).multiply(new Matrix4().makeRotationX(1.1));frame.setPosition(500,-200,800);
+    const contact={kind:'vehicle-track',position:{x:2,y:0,z:-3},heading:.4,width:.8,length:2,dust:false};
+    a.effects.contact(contact);b.effects.contact({...contact,transform:frame});
+    a.effects.update(0);b.effects.update(0);a.effects.updateGroundTracks(new Matrix4());b.effects.updateGroundTracks(frame);
+    assert.deepEqual(a.effects.groundTracks.texture.image.data,b.effects.groundTracks.texture.image.data);
+    assert.ok(positionAt(b.root.getObjectByName('military-marks')).distanceTo(positionAt(a.root.getObjectByName('military-marks')).applyMatrix4(frame))<1e-4);
+  }finally{a.dispose();b.dispose();}
+});
+
 test('projectiles honor their travel times, reach the requested endpoint once, and leave only cosmetic records',()=>{
   const durations={tracer:Math.hypot(to.x-from.x,to.y-from.y,to.z-from.z)/180,shell:.7,arc:1.4,rocket:.8};
   for(const [kind,duration]of Object.entries(durations)){
