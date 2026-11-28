@@ -2,9 +2,9 @@ import {Vector3} from 'three';
 import {surfaceDistance,surfacePoint} from './world-surface.js';
 
 export const MILITARY_AUDIO_RULES=Object.freeze({sampleRate:24000,variants:3,maxVoices:16,maxMachineguns:4,maxStartsPerFrame:6,maxEventsPerFrame:128,masterGain:.32,maxRotors:2,rotorFade:.4});
-export const MILITARY_SOUND_DURATIONS=Object.freeze({rifle:.26,machinegun:.13,cannon:1.35,howitzer:1.65,rocket:.55,ricochet:.18,impact:.80,blast:1.9,rotor:.8});
-const GAIN={rifle:.58,machinegun:.35,cannon:.80,howitzer:.85,rocket:.52,ricochet:.16,impact:.50,blast:.86,rotor:.15};
-const GAP={rifle:.025,machinegun:.045,cannon:.055,howitzer:.08,rocket:.055,ricochet:.035,impact:.055,blast:.08,rotor:0};
+export const MILITARY_SOUND_DURATIONS=Object.freeze({rifle:.26,machinegun:.13,cannon:.46,howitzer:.72,rocket:.55,ricochet:.18,hitmarker:.075,impact:1.35,blast:1.65,rotor:.8});
+const GAIN={rifle:.58,machinegun:.35,cannon:.72,howitzer:.76,rocket:.52,ricochet:.16,hitmarker:.32,impact:.80,blast:.85,rotor:.15};
+const GAP={rifle:.025,machinegun:.045,cannon:.055,howitzer:.08,rocket:.055,ricochet:.035,hitmarker:.035,impact:.055,blast:.08,rotor:0};
 const HEAVY=new Set(['cannon','howitzer','impact','blast']);
 const TAU=Math.PI*2,clamp=(value,min=0,max=1)=>Math.max(min,Math.min(max,value));
 const finitePoint=point=>Number.isFinite(point?.x)&&Number.isFinite(point?.z);
@@ -38,7 +38,9 @@ export function synthesizeMilitarySound(kind,{sampleRate=MILITARY_AUDIO_RULES.sa
   if(!Object.hasOwn(MILITARY_SOUND_DURATIONS,kind))throw new TypeError(`Unknown military sound: ${kind}`);
   if(!Number.isFinite(sampleRate)||sampleRate<8000||sampleRate>96000)throw new RangeError('Audio sample rate must be 8–96 kHz');
   if(kind==='rotor')return synthesizeRotor(sampleRate,variant);
-  let seed=seedHash(`${kind}:${variant}`),low=0,mid=0,high=0,dc=0;
+  // Preserve the former cannon/howitzer recordings exactly as shell impacts.
+  const seedKind=kind==='impact'?'cannon':kind==='blast'?'howitzer':kind;
+  let seed=seedHash(`${seedKind}:${variant}`),low=0,mid=0,high=0,dc=0;
   const random=()=>{seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;return (seed>>>0)/2147483648-1;};
   const duration=MILITARY_SOUND_DURATIONS[kind],samples=new Float32Array(Math.ceil(duration*sampleRate));
   const lowA=1-Math.exp(-TAU*90/sampleRate),midA=1-Math.exp(-TAU*750/sampleRate),highA=1-Math.exp(-TAU*4500/sampleRate),dcA=1-Math.exp(-TAU*12/sampleRate);
@@ -55,10 +57,24 @@ export function synthesizeMilitarySound(kind,{sampleRate=MILITARY_AUDIO_RULES.sa
       signal=(n-mid)*1.45*decay(t,.003)+(high-low)*1.25*decay(t,.010)+mid*1.7*decay(t,.020);
       signal+=Math.sin(TAU*190*pitch*t)*.12*decay(t,.019)+(high-mid)*.15*decay(t-.021,.006);
     }else if(kind==='cannon'){
+      // Fast, dense barrel report followed by a brief pressure jet and breech
+      // clack. The long sub-bass rumble belongs to the distant impact instead.
+      const pressure=(1-Math.exp(-t/.0025))*Math.exp(-t/.043);
+      signal=(n-mid)*1.35*decay(t,.0032)+(mid-low)*2.4*pressure+low*3.2*decay(t,.065);
+      signal+=Math.sin(TAU*pitch*(72*t+2.5*(1-Math.exp(-t/.04))))*.48*decay(t,.055);
+      signal+=(high-mid)*.75*decay(t-.012,.024)+(mid-low)*.45*decay(t-.082,.011);
+    }else if(kind==='howitzer'){
+      // A slower, weighty pneumatic launch: pressure builds through the tube,
+      // the shell rushes clear, and the carriage answers with a dull clack.
+      const pressure=(1-Math.exp(-t/.019))*Math.exp(-t/.10);
+      signal=(mid-low)*3.1*pressure+low*4.2*pressure+(n-high)*.3*decay(t,.006);
+      signal+=Math.sin(TAU*pitch*(53*t+2.1*(1-Math.exp(-t/.075))))*.55*pressure;
+      signal+=(high-mid)*.65*decay(t-.038,.055)+(mid-low)*.55*decay(t-.17,.022);
+    }else if(kind==='impact'){
       signal=(n-mid)*.65*decay(t,.006)+(low*7+mid*.8)*decay(t,.34);
       signal+=(Math.sin(TAU*48*pitch*t)*.58+Math.sin(TAU*83*pitch*t)*.21)*decay(t,.24);
       signal+=(mid-low)*.5*decay(t-.045,.18);
-    }else if(kind==='howitzer'){
+    }else if(kind==='blast'){
       signal=(n-mid)*.5*decay(t,.008)+(low*8+mid*.7)*decay(t,.43);
       signal+=(Math.sin(TAU*38*pitch*t)*.65+Math.sin(TAU*67*pitch*t)*.22)*decay(t,.31);
       signal+=(mid-low)*.45*decay(t-.065,.24);
@@ -66,20 +82,19 @@ export function synthesizeMilitarySound(kind,{sampleRate=MILITARY_AUDIO_RULES.sa
       signal=high*1.4*decay(t,.022)+(high-mid)*.9*(1-Math.exp(-t/.018))*Math.exp(-t/.12)+low*2.4*decay(t,.11);
     }else if(kind==='ricochet'){
       signal=(n-mid)*.85*decay(t,.014)+Math.sin(TAU*1320*pitch*t)*.12*decay(t,.035)+Math.sin(TAU*2070*pitch*t)*.06*decay(t,.025);
-    }else if(kind==='impact'){
-      signal=(n-mid)*.65*decay(t,.007)+(mid*.7+low*6.3)*decay(t,.20);
-      signal+=Math.sin(TAU*57*pitch*t)*.43*decay(t,.16)+(mid-low)*.32*decay(t-.038,.12);
-    }else if(kind==='blast'){
-      signal=(n-mid)*.55*decay(t,.008)+(low*8.5+mid*.65)*decay(t,.51);
-      signal+=(Math.sin(TAU*34*pitch*t)*.65+Math.sin(TAU*59*pitch*t)*.28)*decay(t,.38);
-      signal+=(mid-low)*.48*(decay(t-.075,.27)+decay(t-.19,.18)*.5);
+    }else if(kind==='hitmarker'){
+      // Dry two-part tick confirms a real infantry hit, without an explosion
+      // or a ringing metallic ricochet on every missed round.
+      signal=(high-mid)*1.2*decay(t,.006)+Math.sin(TAU*1760*pitch*t)*.30*decay(t,.007);
+      signal+=(high-mid)*.7*decay(t-.013,.005)+Math.sin(TAU*2380*pitch*t)*.16*decay(t-.013,.005);
     }
     dc+=(signal-dc)*dcA;samples[i]=signal-dc;
   }
   // Bake subdued early reflections into each immutable recording. There is
   // no per-voice convolution, delay graph or long feedback tail at runtime.
   const heavy=HEAVY.has(kind);
-  const taps=heavy?[[.043,.24],[.079,.18],[.127,.13],[.193,.09],[.277,.05]]:[[.023,.16],[.047,.09],[.083,.04]];
+  const launch=kind==='cannon'||kind==='howitzer';
+  const taps=kind==='hitmarker'?[]:launch?[[.027,.12],[.056,.06]]:heavy?[[.043,.24],[.079,.18],[.127,.13],[.193,.09],[.277,.05]]:[[.023,.16],[.047,.09],[.083,.04]];
   const dry=samples.slice();let reflection=0;const damp=1-Math.exp(-TAU*(heavy?950:2300)/sampleRate);
   for(let i=0;i<dry.length;i++){reflection+=(dry[i]-reflection)*damp;dry[i]=reflection;}
   for(const [seconds,gain]of taps){const delay=Math.round(seconds*sampleRate);for(let i=delay;i<samples.length;i++)samples[i]+=dry[i-delay]*gain;}
@@ -231,8 +246,10 @@ export function createMilitaryAudio({canvas,parent=canvas?.parentElement,control
   }
   function eventSound(event){
     if(event.type==='shot')return{kind:{soldier:'rifle',tank:'cannon',artillery:'howitzer',helicopter:'machinegun'}[event.kind],position:event.from,priority:event.kind==='soldier'||event.kind==='helicopter'?1:3};
-    if(event.type==='impact')return{kind:event.kind==='soldier'||event.kind==='helicopter'?'ricochet':'impact',position:event.position,priority:2};
-    if(event.type==='destroyed')return{kind:event.kind==='soldier'?'impact':'blast',position:event.position,priority:4};
+    if(event.type==='impact'){
+      if(event.kind==='soldier'&&!event.hit)return null;
+      return{kind:{soldier:'hitmarker',helicopter:'ricochet',tank:'impact',artillery:'blast'}[event.kind],position:event.position,priority:event.kind==='tank'||event.kind==='artillery'?3:2};
+    }
     return null;
   }
   const gesture=event=>{

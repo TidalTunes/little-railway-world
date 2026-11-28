@@ -49,11 +49,11 @@ test('water is never crossed by ground units, while helicopters smoothly follow 
 });
 
 test('shots hit only enemy units, respect own spawn shielding, and remove defeated units',()=>{
-  const f=fixture(),shooter=pose(f.simulation.buy('teal','tank').unit,13,0),target=pose(f.simulation.buy('coral','soldier').unit,20,0),friend=pose(f.simulation.buy('teal','soldier').unit,20,.3);
+  const f=fixture(),shooter=pose(f.simulation.buy('teal','tank').unit,13,0),target=pose(f.simulation.buy('coral','tank').unit,20,0),friend=pose(f.simulation.buy('teal','soldier').unit,20,.3);
   shooter.heading=Math.PI/2;shooter.nextShotAt=0;target.nextShotAt=friend.nextShotAt=999;
   advance(f.simulation,1.1);const events=f.simulation.drainEvents(),hit=events.find(e=>e.type==='damage'&&e.unitId===target.id);
-  assert.ok(hit);assert.equal(hit.shielded,true);assert.ok(hit.amount<=2.5);assert.equal(friend.hp,6);
-  pose(target,5,0);target.nextShotAt=999;advance(f.simulation,5);assert.ok(!f.simulation.units.includes(target));assert.ok(f.simulation.stats.kills>=1);assert.ok(f.simulation.drainEvents().some(e=>e.type==='destroyed'&&e.unitId===target.id));
+  assert.ok(hit);assert.equal(hit.shielded,true);assert.ok(hit.amount<=2.5);assert.equal(friend.hp,MILITARY_RULES.soldier.health);
+  pose(target,5,0);target.hp=2;target.nextShotAt=999;advance(f.simulation,5);assert.ok(!f.simulation.units.includes(target));assert.ok(f.simulation.stats.kills>=1);assert.ok(f.simulation.drainEvents().some(e=>e.type==='destroyed'&&e.unitId===target.id));
 });
 
 test('artillery damages clustered enemies; infantry has no splash and aircraft evade most infantry shots',()=>{
@@ -134,10 +134,14 @@ test('frontier rivals travel beyond their founding regions and all factions enga
   const getPlacements=createMilitaryCollisionSource(world,{session}),cities=games.map(game=>({...game.houses[0],id:`city:${game.ownerId}`,ownerId:game.ownerId,radius:3}));
   const sim=createMilitarySimulation(world,{getCities:()=>cities,getPlacements,getAccount:id=>games.find(game=>game.ownerId===id),botOwners:session.bots.map(entry=>entry.game.ownerId)});
   for(const kind of ['tank','artillery','helicopter','soldier','soldier','soldier'])assert.equal(sim.buy(session.player.ownerId,kind).ok,true);
-  const firingOwners=new Set(),origins=new Map();let goldGroundTravel=0;
+  const firingOwners=new Set(),goldZone=getMilitarySpawnZone(cities.find(city=>city.ownerId==='gold'));let goldGroundLeftRegion=false;
   for(let tick=0;tick<3600;tick++){sim.update(.05);for(const event of sim.drainEvents())if(event.type==='shot')firingOwners.add(event.ownerId);
-    for(const unit of sim.units){if(!origins.has(unit.id))origins.set(unit.id,{x:unit.x,z:unit.z});if(unit.ownerId==='gold'&&unit.kind!=='helicopter')goldGroundTravel=Math.max(goldGroundTravel,Math.hypot(unit.x-origins.get(unit.id).x,unit.z-origins.get(unit.id).z));}}
-  assert.equal(firingOwners.size,4);assert.ok(sim.stats.kills>15);assert.ok(goldGroundTravel>100,'eastern ground army advances across the island instead of failing its long route at spawn');
+    // Do not require fragile infantry to survive an arbitrary travel distance.
+    // Long-route completion is covered separately without enemy fire.
+    for(const unit of sim.units)if(unit.ownerId==='gold'&&unit.kind!=='helicopter'&&Math.hypot(unit.x-goldZone.x,unit.z-goldZone.z)>goldZone.outerRadius*2)goldGroundLeftRegion=true;
+  }
+  assert.equal(firingOwners.size,4);assert.ok(sim.stats.kills>15);
+  assert.ok(goldGroundLeftRegion,'eastern ground army leaves its founding region instead of failing its long route at spawn');
   assert.ok(sim.stats.navigation.terrainCacheSize<=65536);assert.ok(sim.stats.navigation.failedCacheSize<=512);sim.dispose();
 });
 

@@ -78,20 +78,32 @@ test('burst concurrency, event intake, buffer variants and repeated shot rates s
   f.context.advance(2);f.audio.update(.1,f.options);assert.equal(f.audio.stats.voices,0);assert.ok(f.sources.every(source=>source.disconnected));
 });
 
-test('impact and destruction sounds follow outcome events rather than predicting hits',t=>{
+test('infantry hitmarkers confirm hits while misses and unit defeats remain silent',t=>{
   const f=fixture(t);f.audio.unlock();
-  const at={x:0,y:0,z:0};f.audio.update(.1,{...f.options,events:[{type:'damage',amount:3,unitId:'first'},{type:'impact',kind:'soldier',position:at,time:1},{type:'destroyed',kind:'tank',position:at,time:1}]});
-  assert.equal(f.audio.stats.played,2);assert.equal(f.audio.stats.buffers,2);
-  assert.ok(f.sources.some(source=>source.buffer.duration===MILITARY_SOUND_DURATIONS.blast));assert.ok(f.sources.some(source=>source.buffer.duration===MILITARY_SOUND_DURATIONS.ricochet));
+  const position={x:0,y:0,z:0};f.audio.update(.1,{...f.options,events:[{type:'damage',amount:3,unitId:'first'},
+    {type:'impact',kind:'soldier',position,hit:false,time:1},...['soldier','tank','artillery','helicopter'].map(kind=>({type:'destroyed',kind,position,time:1}))]});
+  assert.equal(f.audio.stats.played,0);assert.equal(f.sources.length,0);
+  f.audio.update(.1,{...f.options,events:[{type:'impact',kind:'soldier',position,hit:true,time:2}]});
+  assert.equal(f.audio.stats.played,1);assert.equal(f.sources[0].buffer.duration,MILITARY_SOUND_DURATIONS.hitmarker);
+});
+
+test('tank and artillery launch clips are distinct from their respective explosion clips',t=>{
+  const f=fixture(t);f.audio.unlock();
+  for(const [kind,launch,impact]of [['tank','cannon','impact'],['artillery','howitzer','blast']]){
+    f.context.advance(2);f.audio.update(.1,{...f.options,events:[f.shot(kind)]});
+    assert.equal(f.sources.at(-1).buffer.length,Math.ceil(MILITARY_SOUND_DURATIONS[launch]*MILITARY_AUDIO_RULES.sampleRate));
+    f.context.advance(.1);f.audio.update(.1,{...f.options,events:[{type:'impact',kind,position:{x:0,y:0,z:0},hit:false}]});
+    assert.equal(f.sources.at(-1).buffer.length,Math.ceil(MILITARY_SOUND_DURATIONS[impact]*MILITARY_AUDIO_RULES.sampleRate),'heavy shells explode even when they miss a unit');
+  }
 });
 
 test('heavy impacts remain audible at the long-range targets without extending nearby bullet sounds',t=>{
   const f=fixture(t);f.audio.unlock();
   const camera=new PerspectiveCamera(60,1,.1,200);camera.position.set(0,2,0);camera.lookAt(0,1,95);camera.updateMatrixWorld(true);
   const position={x:0,y:1,z:95};
-  f.audio.update(.1,{...f.options,camera,walkingWeight:1,events:[{type:'impact',kind:'artillery',position,time:1},{type:'impact',kind:'soldier',position,time:1}]});
+  f.audio.update(.1,{...f.options,camera,walkingWeight:1,events:[{type:'impact',kind:'artillery',position,time:1},{type:'impact',kind:'soldier',position,hit:true,time:1}]});
   assert.equal(f.audio.stats.played,1);assert.equal(f.audio.stats.culled,1);
-  assert.equal(f.sources[0].buffer.duration,MILITARY_SOUND_DURATIONS.impact);
+  assert.equal(f.sources[0].buffer.duration,MILITARY_SOUND_DURATIONS.blast);
 });
 
 test('helicopter volleys use short capped machinegun cracks while heavy impacts retain priority',t=>{
@@ -99,7 +111,7 @@ test('helicopter volleys use short capped machinegun cracks while heavy impacts 
   for(let frame=0;frame<40;frame++){
     f.context.advance(.075);
     const events=Array.from({length:24},(_,index)=>f.shot('helicopter',index%8,index+frame*24));
-    if(frame===20)events.push({type:'destroyed',kind:'tank',position:{x:0,y:0,z:0},time:frame});
+    if(frame===20)events.push({type:'impact',kind:'artillery',position:{x:0,y:0,z:0},time:frame});
     f.audio.update(.075,{...f.options,events});
     assert.ok(f.audio.stats.machinegunVoices<=MILITARY_AUDIO_RULES.maxMachineguns);
     assert.ok(f.audio.stats.voices<=MILITARY_AUDIO_RULES.maxVoices);
@@ -188,7 +200,18 @@ test('explosive recordings put their weight in bass and retain a decaying reflec
     for(let i=0;i<samples.length;i++){low+=(samples[i]-low)*a;bass+=low*low;total+=samples[i]**2;if(i>24000*.4)tail+=samples[i]**2;}
     return{ratio:bass/total,tail,head:total-tail};};
   const rifle=bassRatio('rifle');
-  for(const kind of ['cannon','howitzer','impact','blast']){const sound=bassRatio(kind);assert.ok(sound.ratio>.5,`${kind} has a low-frequency body`);assert.ok(sound.ratio>rifle.ratio*2);assert.ok(sound.tail>.1,`${kind} retains an audible reflected decay`);assert.ok(sound.tail<sound.head,'the tail never swells beyond the initial impact');}
+  for(const kind of ['impact','blast']){const sound=bassRatio(kind);assert.ok(sound.ratio>.5,`${kind} has a low-frequency body`);assert.ok(sound.ratio>rifle.ratio*2);assert.ok(sound.tail>.1,`${kind} retains an audible reflected decay`);assert.ok(sound.tail<sound.head,'the tail never swells beyond the initial impact');}
+});
+
+test('launches separate the quick tank report from slower artillery pressure and short hit feedback',()=>{
+  const envelope=kind=>{
+    const samples=synthesizeMilitarySound(kind),energy=samples.reduce((sum,n)=>sum+n*n,0);let sum=0,median=0,tail=0;
+    for(let i=0;i<samples.length;i++){sum+=samples[i]**2;if(!median&&sum>=energy*.5)median=i/24000;if(i>24000*.3)tail+=samples[i]**2;}
+    return{median,tail:tail/energy};
+  };
+  assert.ok(envelope('howitzer').median>envelope('cannon').median*1.5,'artillery has a slower pressure envelope');
+  for(const kind of ['cannon','howitzer'])assert.ok(envelope(kind).tail<.025,'launches avoid the long explosive rumble');
+  assert.ok(envelope('hitmarker').median<.02);assert.ok(MILITARY_SOUND_DURATIONS.hitmarker<.1);
 });
 
 test('disposing the audio layer closes its context, removes UI/listeners and stops every source',t=>{
