@@ -65,7 +65,7 @@ for(const[kind,create,projectile]of variants){
       art.pose(pose);art.root.updateMatrixWorld(true);art.root.traverse(node=>assert.ok(node.matrixWorld.elements.every(Number.isFinite)));assert.deepEqual(transforms(art.root)[0],placement);
     }
     const after=[];art.root.traverse(node=>{if(node.isMesh)after.push(node.geometry);});assert.deepEqual(after,geometries);
-    assert.equal(new Set(art.root.userData.animatedNodes).size,kind==='soldier'?8:3);
+    assert.equal(new Set(art.root.userData.animatedNodes).size,kind==='soldier'?9:3);
     for(const name of art.root.userData.animatedNodes)assert.ok(art.root.getObjectByName(name),`${name} is available to the instanced clip compiler`);
     art.pose({time:.125,moving:1});const cycle=transforms(art.root);art.pose({time:1.125,moving:1});assert.deepEqual(transforms(art.root),cycle,'one-second baked locomotion clips wrap without a seam');
   });
@@ -166,4 +166,14 @@ test('helicopter landing approach keeps every physical mesh vertex above ground 
       assert.equal(aircraft.landed,true);near(aircraft.y,0);near(aircraft.pitch,0);near(aircraft.roll,0);near(aircraft.speed,0);
     }finally{simulation.dispose();art.dispose();}
   }
+});
+
+
+test('infantry fall has a brief knee bend and keeps external placement intact',t=>{
+  const{art}=fixture(t,createSoldierArt);art.root.position.set(3,2,4);art.root.rotation.y=.7;
+  const placement=transforms(art.root)[0],knee=art.root.getObjectByName('soldier-right-knee');
+  art.pose({fall:.3});assert.ok(knee.rotation.x>.4,'the figure buckles before landing');
+  art.pose({fall:1});art.root.updateMatrixWorld(true);
+  assert.deepEqual(transforms(art.root)[0],placement);assert.equal(art.root.getObjectByName('soldier-fall').rotation.x,-Math.PI/2);
+  art.pose();assert.equal(knee.rotation.x,0);near(art.root.getObjectByName('soldier-fall').rotation.x,0);
 });

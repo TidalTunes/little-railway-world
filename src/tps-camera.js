@@ -6,7 +6,9 @@ export const TPS_CAMERA=Object.freeze({
   helicopter:profile({distance:8,height:1.6,shoulder:1.5,pitch:.07},{distance:3.6,height:1.45,shoulder:.38,fov:32}),
 });
 const mix=(a,b,t)=>a+(b-a)*t;
-export const ARTILLERY_OVERHEAD=Object.freeze({ahead:18,height:52,back:18,fov:58});
+// An elevated gunner's view: the carriage remains below the camera, with
+// enough ground ahead to place a shell without flattening the battlefield.
+export const ARTILLERY_OVERHEAD=Object.freeze({ahead:22,height:18,back:38,fov:58});
 /** Camera effects stay cosmetic and frame-rate independent. Zero-dt render
  * refreshes can receive a new shot but never advance or reset a transition. */
 export function createTpsCameraState(){

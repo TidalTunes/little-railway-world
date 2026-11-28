@@ -151,6 +151,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
       for(const event of events)if(event.type==='scenery-crushed')settlement.crushScenery(event);
       if(matchMode){
         for(const event of events){
+          if(event.type==='player-respawned'&&event.playerId===ownerId)lastUnitId=event.unitId;
           if(event.type==='city-captured'||event.type==='city-awarded'){
             const recipient=event.toOwnerId??event.ownerId,result=session.captureCity(event.cityId,recipient,{steward:event.type==='city-captured'});
             if(!result.ok&&result.code!=='already-owned')matchHud.notice('City command could not be transferred');
@@ -163,7 +164,10 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
         if(lastRole!==role()){lastRole=role();settlement.cancelBuild();if(role()==='tps'&&!walking){enterGround();onControl(simulation.controlledUnit(ownerId));}}
         rosterTimer-=dt;if(rosterTimer<=0){rosterTimer=.3;eligible=eligibleUnits();}
         const unit=simulation.controlledUnit(ownerId);
-        if(walking&&!unit&&!matchHud.modal)matchHud.togglePicker(true);
+        // Reinforcements automatically replace a defeated body in the battle
+        // range. Opening the roster here would release pointer lock and leave
+        // the new body behind a modal. Q and the unit keys remain available.
+        if(walking&&!unit&&!matchHud.modal&&!world.gameplay?.training?.battle)matchHud.togglePicker(true);
         matchHud.update(dt,{unit:unit??simulation.units.find(u=>u.id===lastUnitId),role:role(),walking,overhead,building:settlement.building,players:simulation.match.players,eligible,invitationIds:simulation.match.invitations.map(i=>i.id),capture:simulation.captures.filter(c=>c.progress>0&&!c.pending&&c.playerId===ownerId).map(c=>({...c,name:cities.find(city=>city.id===c.cityId)?.name}))[0]});
         document.body.dataset.playerRole=role();document.body.dataset.controlKind=unit?.kind??'soldier';document.body.dataset.match='true';
         Object.assign(canvas.dataset,{playerRole:role(),matchTeams:String(world.gameplay.match.teams.length),matchPlayers:String(simulation.match.players.length),controlledUnit:unit?.id??'',controlledKind:unit?.kind??''});

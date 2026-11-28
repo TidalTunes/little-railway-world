@@ -112,7 +112,7 @@ test('the globe traveller moves in physical units and remains upright at high la
   const radius=1600,world=flat({surface:{type:'sphere',radius,complete:true,origin:{longitude:0,latitude:0},
     projection:{type:'equirectangular',radius,centralLongitude:0,centralLatitude:0}}});
   const start=surfaceChartCoordinates(world,179.98,75),player=createWalkingPlayer(new Group(),world);player.enter(start,Math.PI/2);
-  run(player,2,{forward:1});const distance=surfaceDistance(world,start,player.position);assert.ok(distance>5&&distance<5.4);
+  run(player,2,{forward:1});const distance=surfaceDistance(world,start,player.position);assert.ok(distance>WALKING.speed*1.8&&distance<WALKING.speed*2);
   const normal=surfaceNormal(world,player.position.x,player.position.z),art=player.root.getObjectByName('walking-traveller');
   const characterUp=new Vector3(0,1,0).applyQuaternion(art.quaternion);assert.ok(normal.dot(characterUp)>.999999);
   assert.ok(normal.dot(player.camera.up)>.999999);assert.ok(player.camera.position.toArray().every(Number.isFinite));

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import {createMilitaryBatch} from './military-batch.js';
+import {createMilitaryBatch,INFANTRY_FALL_DURATION} from './military-batch.js';
 import {createMilitaryEffects} from './military-effects.js';
 import {MILITARY_KINDS,MILITARY_ART} from './military-assets.js';
 import {militaryColors} from './military-palette.js';
@@ -93,12 +93,12 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
   });
   const zoneRoots=[new THREE.Group(),new THREE.Group()];zoneRoots.forEach((group,i)=>{group.name='military-spawn-zone';(i?mapRoot:root).add(group);});
   let zoneKey='',zoneGeometries=[],zoneMaterials=[],zoneCount=0;
-  const poses=new Map(),renderUnits=[],teamColors=new Map(),owners=new Map((world.players??[]).map(player=>[player.id,player]));
+  const poses=new Map(),renderUnits=[],fallen=[],fallLimit=Math.min(64,capacity),teamColors=new Map(),owners=new Map((world.players??[]).map(player=>[player.id,player]));
   const matrix=new THREE.Matrix4(),position=new THREE.Vector3(),size=new THREE.Vector3(),quaternion=new THREE.Quaternion();
   const rootInverse=new THREE.Matrix4(),mapInverse=new THREE.Matrix4();
   const surfaceMatrix=new THREE.Matrix4(),effectMatrix=new THREE.Matrix4(),effectInverse=new THREE.Matrix4(),surfaceUp=new THREE.Vector3(),surfaceFocus=new THREE.Vector3(),renderMuzzle=new THREE.Vector3(),displacement={},offsetPosition={},contactPosition={},contactMidpoint={},contactDisplacement={};
   const projected=new THREE.Vector3(),view=new THREE.Vector3(),cameraUp=new THREE.Vector3(),cameraRight=new THREE.Vector3(),color=new THREE.Color();
-  let revision=null,lastUnits=null,clock=0,disposed=false,drawn=0,healthCount=0,shieldCount=0,selectedCount=0,contactAt=0;
+  let revision=null,lastUnits=null,clock=0,disposed=false,batchMembershipDirty=false,fallSequence=0,drawn=0,healthCount=0,shieldCount=0,selectedCount=0,contactAt=0;
   const colorFor=unit=>{const key=unit.ownerId??unit.team??'teal';if(!teamColors.has(key))teamColors.set(key,militaryColors(owners.get(unit.ownerId)??unit.team??'teal'));return teamColors.get(key);};
   function syncUnits(simulation,dt){
     const units=simulation?.units??[],next=simulation?.membershipRevision??units.length;
@@ -108,7 +108,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
         const unit=units[i],record=previous.get(unit.id)??{...unit,aimYaw:unit.aimYaw??0,elevation:unit.elevation??MILITARY_WEAPONS[unit.kind].restElevation,pitch:unit.pitch??0,roll:unit.roll??0,leftTravel:unit.leftTravel??0,rightTravel:unit.rightTravel??0,trackLeft:unit.leftTravel??0,trackRight:unit.rightTravel??0,team:owners.get(unit.ownerId)??unit.team??'teal',phase:phase(unit.id)};
         record.source=unit;poses.set(unit.id,record);renderUnits.push(record);
       }
-      batch.setUnits(renderUnits);
+      batchMembershipDirty=true;
       revision=next;lastUnits=units;
     }
     const alpha=1-Math.exp(-22*dt);
@@ -138,6 +138,25 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
       pose.groundY=Number.isFinite(unit.groundY)?unit.groundY:pose.kind==='helicopter'?(world.outline?worldSurface(world,pose.x,pose.z).height:0):pose.y;
     }
     return renderUnits;
+  }
+  function syncFalls(events,reducedMotion){
+    for(let i=fallen.length-1;i>=0;i--){
+      const unit=fallen[i];
+      if(clock>=unit.expires){fallen.splice(i,1);batchMembershipDirty=true;}
+      else if(reducedMotion&&!unit.reducedMotion){unit.reducedMotion=true;unit.deathStart=clock-INFANTRY_FALL_DURATION;unit.expires=Math.min(unit.expires,clock+.12);batchMembershipDirty=true;}
+    }
+    for(const event of events){
+      if(event.type!=='destroyed'||event.kind!=='soldier'||!finitePoint(event.position)||fallen.some(unit=>unit.sourceId===event.unitId))continue;
+      // Keep the last presented position: a death on a fixed simulation tick
+      // must not teleport the visible soldier forward before the fall starts.
+      const pose=poses.get(event.unitId),p=pose??event.position;
+      if(fallen.length===fallLimit)fallen.shift();
+      fallen.push({id:`fallen:${++fallSequence}`,sourceId:event.unitId,kind:'soldier',team:pose?.team??owners.get(event.ownerId)??event.team??'teal',
+        x:p.x,y:p.y,z:p.z,heading:pose?.heading??event.heading??0,scale:pose?.scale??1,moving:false,aimYaw:0,elevation:0,pitch:0,roll:0,
+        deathDrop:Math.max(0,p.y-(pose?.groundY??event.groundY??event.position.y)),reducedMotion,
+        deathStart:clock-(reducedMotion?INFANTRY_FALL_DURATION:0),expires:clock+(reducedMotion?.12:INFANTRY_FALL_DURATION+.08)});
+      batchMembershipDirty=true;
+    }
   }
   function syncZones(zones,ownerId){
     const own=(zones??[]).filter(zone=>zone.ownerId===ownerId&&[zone.x,zone.z,zone.innerRadius,zone.outerRadius].every(Number.isFinite)&&zone.outerRadius>zone.innerRadius);
@@ -181,7 +200,10 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
   function update(dt,{simulation,events=[],camera,mapBlend=0,walkingWeight=0,viewportHeight=800,selectedIds=[],night=0,visible=true,zones,focus,reducedMotion=false,ownerId=world.gameplay?.ownerId}={}){
     if(disposed)return;
     const elapsed=Number.isFinite(dt)?Math.max(0,dt):0;clock+=elapsed;
-    const units=syncUnits(simulation,elapsed);syncZones(zones??simulation?.spawnZones,ownerId);
+    syncFalls(events,reducedMotion);
+    const units=syncUnits(simulation,elapsed);
+    if(batchMembershipDirty){batch.setUnits([...renderUnits,...fallen].slice(0,capacity));batchMembershipDirty=false;}
+    syncZones(zones??simulation?.spawnZones,ownerId);
     root.visible=visible&&mapBlend<.999;mapRoot.visible=visible&&mapBlend>.001;
     detailBarMaterial.depthTest=walkingWeight>.5;
     root.updateWorldMatrix(true,false);mapRoot.updateWorldMatrix(true,false);rootInverse.copy(root.matrixWorld).invert();mapInverse.copy(mapRoot.matrixWorld).invert();
@@ -220,7 +242,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
         }
         effects.fire({kind:event.projectile??MILITARY_ART[event.kind]?.projectile??'tracer',from,to:local?event.localTo:event.to,duration:event.duration,arcHeight:event.arcHeight,
           ...(local?{transform:effectMatrix}:{}),groundY,surface:event.surface??'grass'});
-      }else if(event.type==='destroyed'&&finitePoint(event.position)){
+      }else if(event.type==='destroyed'&&event.kind!=='soldier'&&finitePoint(event.position)){
         const p=event.position;if(world.surface)rigidSurfacePoseMatrix(world,p.x,p.y,p.z,chartHeadingForSurface(world,p.x,p.z,0),effectMatrix);
         effects.burst({kind:event.kind,position:world.surface?{x:0,y:0,z:0}:p,...(world.surface?{transform:effectMatrix}:{}),color:colorFor(event).body,surface:event.surface??'grass'});
       }
@@ -288,6 +310,6 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
   }
   return{root,mapRoot,update,groundTracks:effects.groundTracks,poseFor:id=>poses.get(id)??null,
     prepare(){const visibility=[];for(const group of[root,mapRoot])group.traverse(node=>{visibility.push([node,node.visible]);node.visible=true;});return()=>{for(const[node,visible]of visibility)node.visible=visible;};},
-    get stats(){return{capacity,units:batch.stats.units,visible:drawn,healthBars:Math.max(detailOverlay.healthBack.count,mapOverlay.healthBack.count),protected:Math.max(detailOverlay.protection.count,mapOverlay.protection.count),selected:Math.max(detailOverlay.selection.count,mapOverlay.selection.count),spawnZones:zoneCount,art:batch.stats,effects:effects.stats,disposed};},
-    dispose(){if(disposed)return;disposed=true;batch.dispose();effects.dispose();for(const mesh of ownedMeshes)mesh.dispose();for(const g of ownedGeometry)g.dispose();for(const m of ownedMaterial)m.dispose();zoneGeometries.forEach(g=>g.dispose());zoneMaterials.forEach(m=>m.dispose());root.removeFromParent();mapRoot.removeFromParent();poses.clear();renderUnits.length=0;teamColors.clear();}};
+    get stats(){return{capacity,units:renderUnits.length,fallingInfantry:fallen.length,visible:drawn,healthBars:Math.max(detailOverlay.healthBack.count,mapOverlay.healthBack.count),protected:Math.max(detailOverlay.protection.count,mapOverlay.protection.count),selected:Math.max(detailOverlay.selection.count,mapOverlay.selection.count),spawnZones:zoneCount,art:batch.stats,effects:effects.stats,disposed};},
+    dispose(){if(disposed)return;disposed=true;batch.dispose();effects.dispose();for(const mesh of ownedMeshes)mesh.dispose();for(const g of ownedGeometry)g.dispose();for(const m of ownedMaterial)m.dispose();zoneGeometries.forEach(g=>g.dispose());zoneMaterials.forEach(m=>m.dispose());root.removeFromParent();mapRoot.removeFromParent();poses.clear();renderUnits.length=0;fallen.length=0;teamColors.clear();}};
 }

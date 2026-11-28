@@ -188,13 +188,13 @@ export function createMilitaryAudio({canvas,parent=canvas?.parentElement,control
     const key=`${kind}:${variant}`;if(buffers.has(key))return buffers.get(key);
     const samples=synthesizeMilitarySound(kind,{variant}),buffer=context.createBuffer(1,samples.length,MILITARY_AUDIO_RULES.sampleRate);buffer.getChannelData(0).set(samples);buffers.set(key,buffer);return buffer;
   }
-  function play(kind,position,key,options){
+  function play(kind,position,key,options,{pitch=1,volume=1}={}){
     const place=militaryAudioPlacement(position,HEAVY.has(kind)&&options.walkingWeight>.5?{...options,audibleRange:150}:options);if(!place||place.gain<.015){totals.culled++;return false;}
     const now=context.currentTime,last=lastKind.get(kind)??-Infinity;
     if(voices.size>=MILITARY_AUDIO_RULES.maxVoices||now-last<GAP[kind]||kind==='rotor'&&rotorVoices>=MILITARY_AUDIO_RULES.maxRotors||kind==='machinegun'&&machinegunVoices>=MILITARY_AUDIO_RULES.maxMachineguns){totals.dropped++;return false;}
     const source=context.createBufferSource(),gain=context.createGain(),pan=context.createStereoPanner?.()??null;
-    source.buffer=bufferFor(kind,seedHash(key)%MILITARY_AUDIO_RULES.variants);source.playbackRate.value=.975+(seedHash(`${key}:rate`)%51)/1000;
-    gain.gain.value=GAIN[kind]*place.gain;if(pan){pan.pan.value=place.pan;source.connect(gain);gain.connect(pan);pan.connect(compressor);}else{source.connect(gain);gain.connect(compressor);}
+    source.buffer=bufferFor(kind,seedHash(key)%MILITARY_AUDIO_RULES.variants);source.playbackRate.value=(.975+(seedHash(`${key}:rate`)%51)/1000)*pitch;
+    gain.gain.value=GAIN[kind]*place.gain*volume;if(pan){pan.pan.value=place.pan;source.connect(gain);gain.connect(pan);pan.connect(compressor);}else{source.connect(gain);gain.connect(compressor);}
     const voice={source,gain,pan,kind,until:now+source.buffer.duration/source.playbackRate.value+.05};voices.add(voice);if(kind==='rotor')rotorVoices++;if(kind==='machinegun')machinegunVoices++;
     source.onended=()=>finish(voice);source.start(now);lastKind.set(kind,now);totals.played++;totals.peakVoices=Math.max(totals.peakVoices,voices.size);return true;
   }
@@ -246,6 +246,11 @@ export function createMilitaryAudio({canvas,parent=canvas?.parentElement,control
   }
   function eventSound(event){
     if(event.type==='shot')return{kind:{soldier:'rifle',tank:'cannon',artillery:'howitzer',helicopter:'machinegun'}[event.kind],position:event.from,priority:event.kind==='soldier'||event.kind==='helicopter'?1:3};
+    // A wreck uses the familiar shell explosion with lower resonances and a
+    // longer reflected decay. Reusing the recording needs no new buffer,
+    // reverb graph or extra voice; its priority replaces a coincident impact
+    // of the same type instead of piling two booms onto a fatal hit.
+    if(event.type==='destroyed')return{kind:{tank:'impact',artillery:'blast',helicopter:'impact'}[event.kind],position:event.position,priority:4,pitch:.78,volume:1.07};
     if(event.type==='impact'){
       if(event.kind==='soldier'&&!event.hit)return null;
       return{kind:{soldier:'hitmarker',helicopter:'ricochet',tank:'impact',artillery:'blast'}[event.kind],position:event.position,priority:event.kind==='tank'||event.kind==='artillery'?3:2};
@@ -274,7 +279,7 @@ export function createMilitaryAudio({canvas,parent=canvas?.parentElement,control
       }
       if(events.length>MILITARY_AUDIO_RULES.maxEventsPerFrame)totals.dropped+=events.length-MILITARY_AUDIO_RULES.maxEventsPerFrame;
       candidates.sort((a,b)=>b.priority-a.priority);let starts=0;
-      for(const sound of candidates){if(starts>=MILITARY_AUDIO_RULES.maxStartsPerFrame){totals.dropped++;continue;}if(play(sound.kind,sound.position,sound.key,options))starts++;}
+      for(const sound of candidates){if(starts>=MILITARY_AUDIO_RULES.maxStartsPerFrame){totals.dropped++;continue;}if(play(sound.kind,sound.position,sound.key,options,sound))starts++;}
       updateRotors(units,options,MILITARY_AUDIO_RULES.maxStartsPerFrame-starts);
     },
     get stats(){return{...totals,supported,unlocked,muted,paused,disposed,state:context?.state??'locked',voices:voices.size,buffers:buffers.size,bufferBytes:[...buffers.values()].reduce((sum,buffer)=>sum+buffer.length*4,0),rotorVoices,machinegunVoices,warming:warmHandle!==null};},

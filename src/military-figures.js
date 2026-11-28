@@ -39,7 +39,8 @@ function figure(parent,kind,palette){
  * rifle, while two solid sleeve beams stay joined to the shoulders. */
 export function createSoldierArt(parent,{palette}={}){
   const f=figure(parent,'soldier',palette),{root,p,group,mesh,block}=f;
-  const aim=group(root,'soldier-aim',0,.29,0);
+  const falling=group(root,'soldier-fall');
+  const aim=group(falling,'soldier-aim',0,.29,0);
   block(aim,'soldier-coat',0,.105,0,.245,.265,.17,p.body);
   block(aim,'soldier-belt',0,-.002,.004,.249,.026,.18,p.dark);
   block(aim,'soldier-collar',0,.235,.012,.115,.026,.106,p.light);
@@ -50,7 +51,7 @@ export function createSoldierArt(parent,{palette}={}){
   for(const side of [-1,1])block(aim,'soldier-eye',side*.033,.313,.104,.012,.016,.009,p.graphite);
   const legs=[];
   for(const side of [-1,1]){
-    const leg=group(root,side<0?'soldier-right-leg':'soldier-left-leg',side*.056,.27,0);legs.push(leg);
+    const leg=group(falling,side<0?'soldier-right-leg':'soldier-left-leg',side*.056,.27,0);legs.push(leg);
     block(leg,'soldier-trousers',0,-.061,0,.08,.128,.10,p.dark);
     const knee=group(leg,side<0?'soldier-right-knee':'soldier-left-knee',0,-.125,0);leg.userData.knee=knee;
     block(knee,'soldier-shin',0,-.05,0,.075,.11,.09,p.dark);
@@ -73,21 +74,23 @@ export function createSoldierArt(parent,{palette}={}){
     mesh(weapon,index?'soldier-support-hand':'soldier-trigger-hand',f.sphere,p.skin,grip.x,grip.y,grip.z,.036,.037,.036);
     return block(aim,index?'soldier-left-arm':'soldier-right-arm',0,0,0,.066,.15,.085,p.body);
   });
-  root.userData.animatedNodes=['soldier-aim','soldier-rifle','soldier-right-arm','soldier-left-arm','soldier-right-leg','soldier-left-leg','soldier-right-knee','soldier-left-knee'];
-  function pose({time=0,moving=0,sprinting=false,attack=0,aimYaw=0,elevation=0}={}){
+  root.userData.animatedNodes=['soldier-fall','soldier-aim','soldier-rifle','soldier-right-arm','soldier-left-arm','soldier-right-leg','soldier-left-leg','soldier-right-knee','soldier-left-knee'];
+  function pose({time=0,moving=0,sprinting=false,attack=0,aimYaw=0,elevation=0,fall=0}={}){
     if(f.disposed)return;
     time=finite(time);moving=unit(moving);attack=unit(attack);const gait=(time%1)*TAU,kick=recoil(attack);
-    const run=!!sprinting;
-    aim.position.y=.29+Math.abs(Math.sin(gait))*(run?.016:.005)*moving;aim.position.z=(run?.022:0)*moving-.012*kick;
+    const run=!!sprinting,fallen=unit(fall),bend=fallen>0?Math.sin(Math.min(1,fallen/.85)*Math.PI)*.6:0;
+    const tilt=Math.PI*.5*THREE.MathUtils.smoothstep(fallen,.1,.85);
+    falling.rotation.x=-tilt;falling.position.y=.145*Math.sin(tilt);falling.position.z=-.045*fallen;
+    aim.position.y=.29+Math.abs(Math.sin(gait))*(run?.016:.005)*moving-.035*bend;aim.position.z=(run?.022:0)*moving-.012*kick;
     aim.rotation.set(0,finite(aimYaw)%TAU,0);
     weapon.position.z=weaponSpec.pitchPivot[2]-.030*kick;weapon.rotation.x=-THREE.MathUtils.clamp(finite(elevation),-.55,.85)+.022*kick;weapon.updateMatrix();
     for(let i=0;i<2;i++){
       const phase=gait+i*Math.PI,leg=legs[i],knee=leg.userData.knee,swing=Math.max(0,Math.cos(phase));
-      const angle=Math.sin(phase)*(run?.64:.29)*moving,bend=swing*(run?1.05:.30)*moving;
-      leg.rotation.x=angle;knee.rotation.x=bend;
+      const angle=Math.sin(phase)*(run?.64:.29)*moving-bend*.5,kneeBend=swing*(run?1.05:.30)*moving+bend;
+      leg.rotation.x=angle;knee.rotation.x=kneeBend;
       // Place the boot sole analytically: stance never penetrates the floor;
       // the sprint has a folded recovery leg and a short flight phase.
-      const footAngle=angle+bend,sole=.04*Math.abs(Math.cos(footAngle))+.065*Math.abs(Math.sin(footAngle));
+      const footAngle=angle+kneeBend,sole=.04*Math.abs(Math.cos(footAngle))+.065*Math.abs(Math.sin(footAngle));
       leg.position.y=.125*Math.cos(angle)+.105*Math.cos(footAngle)+.015*Math.sin(footAngle)+sole+swing*(run?.055:.022)*moving+(run?.012*Math.abs(Math.sin(gait))*moving:0);
       hand.copy(grips[i]).applyMatrix4(weapon.matrix);f.beamPose(arms[i],shoulders[i],hand,.066,.08);
     }

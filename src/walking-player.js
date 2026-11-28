@@ -9,7 +9,7 @@ import {surfaceQuerySegments} from './surface-query.js';
 import {walkingPlacementShapes,walkingTrainShapes,walkingContact,walkingSlabHeight,walkingRailSegments,walkingRailHeight,walkingRayDistance} from './walking-collision.js';
 import {surfacePoint,surfaceNormal,surfaceFrame,surfaceOffset,surfaceDisplacement,surfaceDistance,surfaceHeading,surfaceChartRadius,chartHeadingForSurface,rigidSurfacePoseMatrix} from './world-surface.js';
 
-export const WALKING=Object.freeze({height:PERSON_HEIGHT,radius:PERSON_RADIUS,speed:2.65,sprintSpeed:4.6,jumpSpeed:4.05,gravity:11.5,
+export const WALKING=Object.freeze({height:PERSON_HEIGHT,radius:PERSON_RADIUS,speed:3.2,sprintSpeed:5.28,jumpSpeed:4.05,gravity:11.5,
   stepHeight:.32,maxSlope:.78,cameraDistance:2.85,cameraHeight:.50,spawnRailClearance:4.5,fov:54,near:.045,far:140});
 export {TPS_CAMERA} from './tps-camera.js';
 import {TPS_CAMERA,ARTILLERY_OVERHEAD,createTpsCameraState} from './tps-camera.js';

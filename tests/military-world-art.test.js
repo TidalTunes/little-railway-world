@@ -252,3 +252,49 @@ test('infantry have health bars while only the locally possessed unit hides its 
   assert.ok(matrixPosition(back,2).x<0,'the remote player keeps an overhead bar when the local player possesses a vehicle');
   units[3].controlledBy=null;update();assert.equal(art.stats.healthBars,4,'all units show health when none is locally controlled');
 });
+
+
+test('infantry defeat keeps a short instanced fall at the last visible pose with no explosion',t=>{
+  const{art,camera}=fixture(t),soldier=unit('s','soldier',{ownerId:'coral',team:enemy,heading:.6}),simulation={units:[soldier],membershipRevision:1};
+  art.update(0,{simulation,camera,walkingWeight:1});soldier.x=1;art.update(.016,{simulation,camera,walkingWeight:1});
+  const shown={...art.poseFor('s')};simulation.units.length=0;simulation.membershipRevision++;
+  art.update(.016,{simulation,camera,walkingWeight:1,events:[{type:'destroyed',unitId:'s',ownerId:'coral',kind:'soldier',position:{x:1,y:0,z:0}}]});
+  assert.equal(art.stats.units,0);assert.equal(art.stats.fallingInfantry,1);assert.equal(art.stats.healthBars,0);assert.equal(art.stats.effects.active,0,'no explosion particles, light, or scorch mark');
+  const mesh=art.root.getObjectByName('soldier-near'),tint=mesh.geometry.attributes.militaryBody;
+  assert.equal(mesh.count,1);assert.ok(matrixPosition(mesh).distanceTo(new THREE.Vector3(shown.x,shown.y,shown.z))<1e-6);
+  assert.ok(Math.abs(tint.getX(0)-militaryColors(enemy).body.r)<1e-6,'defeat retains the original owner color');
+  const geometries=art.root.getObjectByName('military-assets').children.map(item=>item.geometry),writes=art.stats.art.poseWrites;
+  for(let i=0;i<20;i++)art.update(.016,{simulation,camera,walkingWeight:1});
+  assert.equal(art.stats.art.poseWrites,writes,'only the clip clock advances');assert.deepEqual(art.root.getObjectByName('military-assets').children.map(item=>item.geometry),geometries);
+  art.update(.3,{simulation,camera,walkingWeight:1});assert.equal(art.stats.fallingInfantry,0);assert.equal(mesh.count,0);
+});
+
+test('infantry deaths stay bounded, omit map effects, and reduce motion without leaving bodies',t=>{
+  const{art,camera}=fixture(t,4),simulation={units:[],membershipRevision:0};
+  const events=Array.from({length:20},(_,i)=>({type:'destroyed',unitId:`s${i}`,ownerId:'teal',kind:'soldier',position:{x:i*.1,y:0,z:0}}));
+  art.update(0,{simulation,camera,mapBlend:1,events,reducedMotion:true});
+  assert.equal(art.stats.fallingInfantry,4);assert.equal(art.stats.art.units,4);assert.equal(art.stats.effects.active,0);assert.equal(art.mapRoot.getObjectByName('military-map-soldier').count,0);
+  const mesh=art.root.getObjectByName('military-assets').children.find(mesh=>mesh.name.startsWith('soldier-')&&mesh.count);assert.equal(mesh.geometry.attributes.militaryState.getX(0),-1);
+  assert.ok(mesh.geometry.attributes.militaryState.getY(0)<=-.47,'reduced motion starts at the settled pose');
+  art.update(.13,{simulation,camera,mapBlend:1,reducedMotion:true});assert.equal(art.stats.fallingInfantry,0);assert.equal(art.stats.art.units,0);
+  art.dispose();assert.equal(art.stats.fallingInfantry,0);
+});
+
+test('rapid battle respawns reuse unit IDs without retaining stale death rigs or consuming live slots',t=>{
+  const{art,camera}=fixture(t,8),simulation={units:[],membershipRevision:0};
+  for(let wave=0;wave<8;wave++){
+    const soldier=unit('same-slot','soldier',{x:wave*.1,y:1.2,groundY:0});
+    simulation.units=[soldier];simulation.membershipRevision++;art.update(0,{simulation,camera,walkingWeight:1});
+    assert.equal(art.stats.units,1);assert.equal(art.stats.fallingInfantry,0);
+    simulation.units=[];simulation.membershipRevision++;
+    art.update(0,{simulation,camera,walkingWeight:1,events:[{type:'destroyed',kind:'soldier',unitId:soldier.id,position:soldier}]});
+    const mesh=art.root.getObjectByName('soldier-near');assert.equal(mesh.count,1);assert.equal(art.stats.fallingInfantry,1);
+    assert.ok(Math.abs(mesh.geometry.attributes.militaryState.getZ(0)-1.2)<1e-6,'a jumping casualty descends to its ground plane during the fall');
+    assert.equal(art.poseFor(soldier.id),null,'dead source is removed before the effects frame');
+    art.update(.6,{simulation,camera,walkingWeight:1});assert.equal(art.stats.art.units,0);assert.equal(art.stats.fallingInfantry,0);
+  }
+  simulation.units=[unit('a'),unit('b')];simulation.membershipRevision++;
+  const events=Array.from({length:20},(_,i)=>({type:'destroyed',kind:'soldier',unitId:`mass-${i}`,position:{x:0,y:0,z:0}}));
+  art.update(0,{simulation,camera,walkingWeight:1,events});assert.equal(art.stats.units,2);assert.equal(art.stats.art.units,8,'live units take priority over bounded transient bodies');
+  assert.ok(art.poseFor('a')&&art.poseFor('b'));assert.equal(art.stats.effects.active,0);
+});

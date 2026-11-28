@@ -22,7 +22,7 @@ for(const kind of MILITARY_KINDS)for(const low of[false,true]){
   test(`${kind} ${low?'distant':'detailed'} GPU clips are finite, bounded and return to neutral`,t=>{
     const rig=compileMilitaryRig(kind,{low});t.after(()=>rig.dispose());
     const{geometry,texture,frames,bones}=rig,data=texture.image.data,rowSize=bones*16;
-    assert.ok(bones>1&&bones<=16);assert.equal(texture.image.width,bones*4);assert.equal(texture.image.height,frames*4);assert.ok(data.every(Number.isFinite));
+    assert.ok(bones>1&&bones<=16);assert.equal(texture.image.width,bones*4);assert.equal(texture.image.height,frames*(kind==='soldier'?5:4));assert.ok(data.every(Number.isFinite));
     assert.ok(rig.triangles>0&&rig.triangles<3000);assert.equal(geometry.attributes.militaryBone.count,geometry.attributes.position.count);
     for(const attribute of Object.values(geometry.attributes))assert.ok(attribute.array.every(Number.isFinite));
     const row=(clip,frame)=>data.subarray((clip*frames+frame)*rowSize,(clip*frames+frame+1)*rowSize);
@@ -31,7 +31,7 @@ for(const kind of MILITARY_KINDS)for(const low of[false,true]){
     if(kind==='helicopter')for(let frame=0;frame<frames;frame++)closeArrays(row(3,frame),row(0,frame));
     else assert.ok([...row(3,Math.floor(frames*.32))].some((v,i)=>Math.abs(v-row(0,Math.floor(frames*.32))[i])>1e-5),'attack actually changes a rig transform');
     const point=new THREE.Vector3(),matrix=new THREE.Matrix4(),bounds=rig.bounds.clone().expandByScalar(1e-5),position=geometry.attributes.position,bone=geometry.attributes.militaryBone;
-    for(let clip=0;clip<4;clip++)for(const frame of[0,Math.floor(frames/2),frames-1])for(let i=0;i<position.count;i++){
+    for(let clip=0;clip<rig.clips;clip++)for(const frame of[0,Math.floor(frames/2),frames-1])for(let i=0;i<position.count;i++){
       matrix.fromArray(data,((clip*frames+frame)*bones+bone.getX(i))*16);point.fromBufferAttribute(position,i).applyMatrix4(matrix);
       assert.ok(bounds.containsPoint(point),'bounds include articulated vertices, including rotors and recoil');
     }
@@ -273,4 +273,30 @@ test('helicopter landing skids reach the same ground plane in both detail levels
     assert.ok(Math.abs(rig.bounds.min.y)<1e-6,`${low?'far':'near'} skid bottom lands at unit.y without a hidden altitude offset`);
     assert.ok(rig.bounds.max.y>1,'fuselage and rotor remain above the landing plane');
   }
+});
+
+
+test('infantry death clip bends then falls backward above the ground in both LODs',t=>{
+  for(const low of [false,true]){
+    const rig=compileMilitaryRig('soldier',{low});t.after(()=>rig.dispose());
+    const point=new THREE.Vector3(),matrix=new THREE.Matrix4(),position=rig.geometry.attributes.position,bone=rig.geometry.attributes.militaryBone,data=rig.texture.image.data;
+    let lastBounds;
+    for(let frame=0;frame<rig.frames;frame++){
+      const bounds=new THREE.Box3();
+      for(let i=0;i<position.count;i++){
+        matrix.fromArray(data,((4*rig.frames+frame)*rig.bones+bone.getX(i))*16);point.fromBufferAttribute(position,i).applyMatrix4(matrix);bounds.expandByPoint(point);
+      }
+      assert.ok(bounds.min.y>=-1e-6,`fall frame ${frame} must stay above the ground (${bounds.min.y})`);lastBounds=bounds;
+    }
+    assert.ok(lastBounds.min.z<-.7,'the head falls behind the feet');assert.ok(lastBounds.max.y<.65,'the body settles on its back instead of disappearing upright');
+  }
+});
+
+test('falling infantry use the existing shared animation uniform with no extra vertex attributes',t=>{
+  const{batch}=fixture(t);batch.setUnits([unit('fallen','soldier',{moving:false,deathStart:3})]);batch.update(3);
+  const mesh=meshAt(batch),state=mesh.geometry.attributes.militaryState,shader=shaderFor(mesh.material),depth=shaderFor(mesh.customDepthMaterial,true),before=batch.stats;
+  assert.equal(state.getX(0),-1);assert.equal(state.getY(0),3);
+  for(const source of[shader.vertexShader,depth.vertexShader])assert.match(source,/militarySample\(4\.0,clamp\(\(militaryTime-militaryState\.y\)/);
+  for(let frame=1;frame<30;frame++)batch.update(3+frame/60);
+  assert.equal(batch.stats.poseWrites,before.poseWrites);assert.equal(batch.stats.uploads,before.uploads,'a whole army can fall without per-frame instance uploads');
 });

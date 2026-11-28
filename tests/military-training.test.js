@@ -139,6 +139,17 @@ test('sprint animation state follows actual infantry sprint input and aiming can
   tick(f.sim,.5,()=>f.sim.setDirectControl('teal',{forward:1,aimYaw:0,sprint:true,aim:true}));assert.equal(unit.sprinting,false);assert.equal(unit.speed,MILITARY_RULES.soldier.speed);f.sim.dispose();
 });
 
+test('infantry runs a third faster with a distinct faster sprint that aiming cancels',()=>{
+  const f=fixture([at('soldier')]),unit=f.sim.units.find(u=>u.id==='soldier');f.sim.possess('teal',unit.id);
+  assert.equal(MILITARY_RULES.soldier.speed,3.2);
+  tick(f.sim,1,()=>f.sim.setDirectControl('teal',{forward:1,aimYaw:0}));assert.equal(unit.speed,3.2);
+  const before=unit.z;
+  tick(f.sim,1,()=>f.sim.setDirectControl('teal',{forward:1,aimYaw:0,sprint:true}));
+  assert.ok(Math.abs(unit.speed-5.28)<1e-8);assert.ok(unit.z-before>4.8);assert.equal(unit.sprinting,true);
+  tick(f.sim,.5,()=>f.sim.setDirectControl('teal',{forward:1,aimYaw:0,sprint:true,aim:true}));
+  assert.equal(unit.speed,3.2);assert.equal(unit.sprinting,false);f.sim.dispose();
+});
+
 test('heavy tanks reach a higher cruise speed through slow acceleration rather than a speed snap',()=>{
   assert.equal(MILITARY_RULES.tank.range,110);assert.equal(MILITARY_RULES.artillery.range,50);assert.equal(MILITARY_RULES.tank.speed,9);
   const f=fixture([at('tank')]),unit=f.sim.units.find(u=>u.id==='tank');f.sim.possess('teal','tank');

@@ -11,7 +11,7 @@ import {createStressWorld} from '../src/stress-world.js';
 const parameters=query=>new URLSearchParams(query);
 const baseUrl='https://example.test/little-railway-world/';
 
-test('normal and seeded launches open the tiny TPS controls range',async()=>{
+test('normal and seeded launches open the compact TPS battle range',async()=>{
   for(const query of ['', 'seed=game-design']){
     const params=parameters(query),input=await createLaunchWorld(params,baseUrl);
     assert.equal(launchLayout(params),'tps-range');
@@ -20,8 +20,8 @@ test('normal and seeded launches open the tiny TPS controls range',async()=>{
     assert.equal(input.camera.startInDetail,true);
     assert.equal(input.cities.length,0);assert.equal(input.traffic.trainCount,0);
     assert.equal(input.gameplay.starterHouse.kind,'house');
-    assert.equal(input.gameplay.match.players.length,1);assert.equal(input.gameplay.training.units.length,13);
-    assert.equal(input.gameplay.training.units.filter(unit=>unit.target).length,10);
+    assert.equal(input.gameplay.match.players.length,1);assert.equal(input.gameplay.training.units.length,96);
+    assert.equal(input.gameplay.training.units.filter(unit=>unit.target).length,48);
   }
 });
 

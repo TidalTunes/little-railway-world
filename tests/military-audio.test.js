@@ -78,13 +78,46 @@ test('burst concurrency, event intake, buffer variants and repeated shot rates s
   f.context.advance(2);f.audio.update(.1,f.options);assert.equal(f.audio.stats.voices,0);assert.ok(f.sources.every(source=>source.disconnected));
 });
 
-test('infantry hitmarkers confirm hits while misses and unit defeats remain silent',t=>{
+test('infantry hitmarkers confirm hits while misses and infantry defeats remain silent',t=>{
   const f=fixture(t);f.audio.unlock();
   const position={x:0,y:0,z:0};f.audio.update(.1,{...f.options,events:[{type:'damage',amount:3,unitId:'first'},
-    {type:'impact',kind:'soldier',position,hit:false,time:1},...['soldier','tank','artillery','helicopter'].map(kind=>({type:'destroyed',kind,position,time:1}))]});
+    {type:'impact',kind:'soldier',position,hit:false,time:1},{type:'destroyed',kind:'soldier',position,time:1}]});
   assert.equal(f.audio.stats.played,0);assert.equal(f.sources.length,0);
   f.audio.update(.1,{...f.options,events:[{type:'impact',kind:'soldier',position,hit:true,time:2}]});
   assert.equal(f.audio.stats.played,1);assert.equal(f.sources[0].buffer.duration,MILITARY_SOUND_DURATIONS.hitmarker);
+});
+
+test('vehicle defeats deepen the existing shell explosions and extend their resonant decay',t=>{
+  const f=fixture(t);f.audio.unlock();
+  for(const [kind,clip]of [['tank','impact'],['artillery','blast'],['helicopter','impact']]){
+    f.context.advance(3);f.audio.update(.1,{...f.options,events:[{type:'destroyed',kind,unitId:kind,position:{x:0,y:0,z:0}}]});
+    const source=f.sources.at(-1),samples=source.buffer.getChannelData(0);
+    assert.equal(source.buffer.length,Math.ceil(MILITARY_SOUND_DURATIONS[clip]*MILITARY_AUDIO_RULES.sampleRate));
+    assert.ok(source.playbackRate.value>.7&&source.playbackRate.value<.85,'wreck resonances are audibly lower than ordinary impacts');
+    assert.ok(source.buffer.duration/source.playbackRate.value>source.buffer.duration*1.25,'existing reflected tail lasts longer');
+    assert.ok(Array.from({length:MILITARY_AUDIO_RULES.variants},(_,variant)=>synthesizeMilitarySound(clip,{variant})).some(original=>original.every((value,index)=>value===samples[index])),'the same good impact recordings are reused unchanged');
+  }
+  assert.equal(f.audio.stats.played,3);assert.ok(f.audio.stats.buffers<=3,'destruction does not allocate a second explosion bank');
+});
+
+test('a fatal vehicle hit plays one deeper explosion and keeps its full slower decay',t=>{
+  const f=fixture(t);f.audio.unlock();const position={x:0,y:0,z:0};
+  f.audio.update(.1,{...f.options,events:[{type:'impact',kind:'tank',position,hit:true},{type:'destroyed',kind:'tank',unitId:'wreck',position}]});
+  assert.equal(f.audio.stats.played,1,'the defeat takes priority over a coincident shell boom');assert.equal(f.audio.stats.voices,1);
+  const source=f.sources[0];assert.ok(source.playbackRate.value<.85);
+  f.context.advance(MILITARY_SOUND_DURATIONS.impact+.1);f.audio.update(.1,f.options);assert.equal(f.audio.stats.voices,1,'the original duration does not truncate the lower-pitched tail');
+  f.context.advance(1);f.audio.update(.1,f.options);assert.equal(f.audio.stats.voices,0);assert.ok(source.stopped&&source.disconnected);
+});
+
+test('large battles keep vehicle destruction voices and reused sound memory bounded',t=>{
+  const f=fixture(t);f.audio.unlock();
+  for(let frame=0;frame<60;frame++){
+    f.context.advance(.05);const events=Array.from({length:300},(_,index)=>({type:'destroyed',kind:['tank','artillery','helicopter'][index%3],unitId:`${frame}:${index}`,position:{x:index%8,y:0,z:0}}));
+    f.audio.update(.05,{...f.options,events});assert.ok(f.audio.stats.voices<=MILITARY_AUDIO_RULES.maxVoices);
+  }
+  assert.ok(f.audio.stats.played>10);assert.ok(f.audio.stats.dropped>1000);
+  assert.ok(f.audio.stats.buffers<=2*MILITARY_AUDIO_RULES.variants,'only the existing two explosion families are cached');
+  assert.ok(f.audio.stats.bufferBytes<900000);f.context.advance(3);f.audio.update(.1,f.options);assert.equal(f.audio.stats.voices,0);
 });
 
 test('tank and artillery launch clips are distinct from their respective explosion clips',t=>{

@@ -6,7 +6,8 @@ import {MILITARY_WEAPONS,getMilitaryMuzzle,getMilitaryForward} from './military-
 import {surfacePoint,rigidSurfacePoseMatrix,chartHeadingForSurface} from './world-surface.js';
 import {TANK_TREAD_PATH,TANK_TREAD_LENGTH,createTankTreadGeometry} from './military-vehicles.js';
 
-const FRAMES=48,CLIPS=4,PAINT=['body','light','dark','roof','accent','trim'];
+export const INFANTRY_FALL_DURATION=.48;
+const FRAMES=48,PAINT=['body','light','dark','roof','accent','trim'];
 const matrix=new THREE.Matrix4(),rotation=new THREE.Quaternion(),scale=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
 
 /** A distant silhouette still has an animated weapon/rotor. It costs a fraction
@@ -45,11 +46,16 @@ function silhouette(parent,kind,palette){
     rotor=part(0,1.42,-.1,4.4,.04,.14,'graphite');
   }
   const muzzle=new THREE.Object3D();muzzle.position.fromArray(spec.fixed?spec.muzzle:spec.muzzle.map((v,i)=>v-spec.pitchPivot[i]));(spec.fixed?body:pitchGroups[0]).add(muzzle);if(spec.fixed)muzzle.rotation.y=spec.toeIn??0;
-  return {root,muzzle,pose({time=0,attack=0,moving=0,sprinting=false,aimYaw=0,elevation=0}={}){
+  return {root,muzzle,pose({time=0,attack=0,moving=0,sprinting=false,aimYaw=0,elevation=0,fall=0}={}){
     body.position.z=kind!=='helicopter'&&attack>.18?-.08*Math.sin(Math.PI*(attack-.18)/.82):0;
     body.position.y=kind==='helicopter'?0:Math.abs(Math.sin(time*Math.PI*2))*.018*moving;
     for(const aim of aimGroups)aim.rotation.y=aimYaw;for(const pitch of pitchGroups)pitch.rotation.x=-elevation;
     legs.forEach((leg,i)=>{leg.rotation.x=Math.sin(time*Math.PI*2+i*Math.PI)*(sprinting?.64:.29)*moving;});
+    if(kind==='soldier'){
+      const fallen=THREE.MathUtils.clamp(fall,0,1),tilt=Math.PI*.5*THREE.MathUtils.smoothstep(fallen,.1,.85);
+      body.rotation.x=-tilt;body.position.y+=.145*Math.sin(tilt);body.position.z-=.045*fallen;
+      legs.forEach(leg=>{leg.rotation.x-=Math.sin(Math.min(1,fallen/.85)*Math.PI)*.12;});
+    }
     if(rotor)rotor.rotation.y=time*Math.PI*6;
   },dispose(){geometries.forEach(g=>g.dispose());root.removeFromParent();}};
 }
@@ -59,12 +65,12 @@ function silhouette(parent,kind,palette){
 export function compileMilitaryRig(kind,{low=false,frames=FRAMES}={}){
   if(!MILITARY_KINDS.includes(kind))throw new TypeError('Unknown unit kind');
   if(!Number.isSafeInteger(frames)||frames<8||frames>120)throw new RangeError('Animation clips require 8–120 frames');
-  const palette=createMilitaryPalette('teal'),parent=new THREE.Group();
+  const clips=kind==='soldier'?5:4,palette=createMilitaryPalette('teal'),parent=new THREE.Group();
   const art=low?silhouette(parent,kind,palette.materials):createMilitaryAsset(parent,{kind,palette:palette.materials});
   const nodes=[],meshes=[];art.root.traverse(node=>{nodes.push(node);if(node.isMesh)meshes.push(node);});
   const reset=()=>{art.pose({time:0,moving:0,sprinting:false,attack:0,aimYaw:0,elevation:0,leftTravel:0,rightTravel:0});art.root.updateMatrixWorld(true);};reset();
   const baseline=nodes.map(node=>node.matrix.clone()),animated=new Set();
-  for(const pose of [{time:.19,moving:1,attack:0},{time:.63,moving:1,attack:0},{time:.13,moving:1,sprinting:true,attack:0},{time:.43,moving:1,sprinting:true,attack:0},{time:.13,attack:.18},{time:.25,attack:.3},{time:.31,attack:.55}]){
+  for(const pose of [{time:.19,moving:1,attack:0},{time:.63,moving:1,attack:0},{time:.13,moving:1,sprinting:true,attack:0},{time:.43,moving:1,sprinting:true,attack:0},{time:.13,attack:.18},{time:.25,attack:.3},{time:.31,attack:.55},...(kind==='soldier'?[{fall:.4},{fall:1}]:[])]){
     art.pose({moving:0,sprinting:false,attack:0,aimYaw:0,elevation:0,leftTravel:0,rightTravel:0,...pose});art.root.updateMatrixWorld(true);
     nodes.forEach((node,i)=>{if(node!==art.root&&node.matrix.elements.some((v,j)=>Math.abs(v-baseline[i].elements[j])>1e-7))animated.add(node);});
   }
@@ -107,9 +113,9 @@ export function compileMilitaryRig(kind,{low=false,frames=FRAMES}={}){
   }
   const geometry=new THREE.BufferGeometry();
   for(const [name,data,size]of [['position',positions,3],['normal',normals,3],['color',colors,3],['militaryPaint',paints,1],['militaryBone',boneIds,1],['militaryJoints',joints,3],['militaryTrack',tracks,4],['militaryIndex',indicesData,2]])geometry.setAttribute(name,new THREE.Float32BufferAttribute(data,size));
-  const width=bones.length*4,height=frames*CLIPS,data=new Float32Array(width*height*4),bounds=new THREE.Box3(),point=new THREE.Vector3();
-  for(let clip=0;clip<CLIPS;clip++)for(let frame=0;frame<frames;frame++){
-    const t=frame/(frames-1);art.pose({time:t,moving:clip===1||clip===2?1:0,sprinting:clip===2,attack:clip===3?t:0,aimYaw:0,elevation:0,leftTravel:0,rightTravel:0});art.root.updateMatrixWorld(true);
+  const width=bones.length*4,height=frames*clips,data=new Float32Array(width*height*4),bounds=new THREE.Box3(),point=new THREE.Vector3();
+  for(let clip=0;clip<clips;clip++)for(let frame=0;frame<frames;frame++){
+    const t=frame/(frames-1);art.pose({time:t,moving:clip===1||clip===2?1:0,sprinting:clip===2,attack:clip===3?t:0,fall:clip===4?t:0,aimYaw:0,elevation:0,leftTravel:0,rightTravel:0});art.root.updateMatrixWorld(true);
     for(let bone=0;bone<bones.length;bone++)bones[bone].matrixWorld.toArray(data,((clip*frames+frame)*bones.length+bone)*16);
     // Include animated bounds, not only the neutral figure (rotors and recoil).
     for(let i=0;i<positions.length/3;i++){
@@ -122,7 +128,7 @@ export function compileMilitaryRig(kind,{low=false,frames=FRAMES}={}){
   geometry.boundingBox=bounds;geometry.boundingSphere=bounds.getBoundingSphere(new THREE.Sphere());
   art.dispose();palette.dispose();
   let disposed=false;
-  return {kind,geometry,texture,muzzle,bones:bones.length,frames,width,height,triangles:positions.length/9,bounds,
+  return {kind,geometry,texture,muzzle,bones:bones.length,frames,clips,width,height,triangles:positions.length/9,bounds,
     dispose(){if(disposed)return;disposed=true;geometry.dispose();texture.dispose();}};
 }
 
@@ -174,7 +180,9 @@ function animateMaterial(material,rig,time,duration,{depth=false}={}){
       mat4 militarySample(float clip,float f){
         float row=clip*${rig.frames}.0+floor(f);float next=min(row+1.0,(clip+1.0)*${rig.frames}.0-1.0);
         return militaryFrame(row)*(1.0-fract(f))+militaryFrame(next)*fract(f);}
-      mat4 militaryPose(){float elapsed=militaryTime-militaryState.z;
+      mat4 militaryPose(){
+        ${rig.kind==='soldier'?`if(militaryState.x<-.5)return militarySample(4.0,clamp((militaryTime-militaryState.y)/${INFANTRY_FALL_DURATION},0.0,1.0)*${rig.frames-1}.0);`:''}
+        float elapsed=militaryTime-militaryState.z;
         float locomotion=militaryState.x>1.5?2.0:(militaryState.x>.05?1.0:0.0);
         float f=fract(militaryTime*(militaryState.x>1.5?1.8:1.0)+militaryState.y)*${rig.frames-1}.0;
         mat4 pose=militarySample(locomotion,f);
@@ -189,7 +197,8 @@ function animateMaterial(material,rig,time,duration,{depth=false}={}){
     if(!depth)shader.vertexShader=shader.vertexShader.replace('#include <beginnormal_vertex>',`#include <beginnormal_vertex>
       militaryRig=militaryPose();objectNormal=militaryArticulateNormal(mat3(militaryRig)*militaryTrackNormal(objectNormal));`);
     shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-      ${depth?'militaryRig=militaryPose();':''}transformed=militaryArticulate((militaryRig*vec4(militaryTrackPoint(transformed),1.0)).xyz);`);
+      ${depth?'militaryRig=militaryPose();':''}transformed=militaryArticulate((militaryRig*vec4(militaryTrackPoint(transformed),1.0)).xyz);
+      ${rig.kind==='soldier'?`if(militaryState.x<-.5)transformed.y-=militaryState.z*smoothstep(0.0,1.0,clamp((militaryTime-militaryState.y)/${INFANTRY_FALL_DURATION},0.0,1.0));`:''}`);
     if(!depth)shader.vertexShader=shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
       if(militaryIndex.x>-.5){
         vec3 militaryBody=militaryColor(militaryColors.x),militaryLight=militaryColor(militaryColors.y),militaryDark=militaryColor(militaryColors.z);
@@ -197,7 +206,7 @@ function animateMaterial(material,rig,time,duration,{depth=false}={}){
           militaryIndex.x<3.5?mix(militaryBody,militaryDark,.30):militaryIndex.x<4.5?mix(militaryBody,militaryLight,.22):vec3(.83,.85,.77);
       }`);
   };
-  material.customProgramCacheKey=()=>`military-rig-motion-v5:${rig.kind}:${rig.width}:${rig.height}:${duration}:${depth}`;
+  material.customProgramCacheKey=()=>`military-rig-motion-v6:${rig.kind}:${rig.width}:${rig.height}:${duration}:${depth}`;
   return material;
 }
 
@@ -232,7 +241,7 @@ export function createMilitaryBatch(parent,{capacity=2048,world}={}){
       const invalid=[];
       if(unit?.id==null||ids.has(unit.id))invalid.push('id');if(!MILITARY_KINDS.includes(unit?.kind))invalid.push('kind');
       for(const key of ['x','y','z'])if(!Number.isFinite(unit?.[key]))invalid.push(key);
-      for(const key of ['heading','aimYaw','elevation','pitch','roll','leftTravel','rightTravel'])if(!Number.isFinite(unit?.[key]??0))invalid.push(key);
+      for(const key of ['heading','aimYaw','elevation','pitch','roll','leftTravel','rightTravel','deathStart','deathDrop'])if(!Number.isFinite(unit?.[key]??0))invalid.push(key);
       if(!Number.isFinite(unit?.scale??1)||(unit?.scale??1)<=0)invalid.push('scale');
       if(invalid.length)throw new TypeError(`Invalid military unit ${String(unit?.id??'<missing>')}: ${invalid.join(', ')}`);
       ids.add(unit.id);shades(unit.team);
@@ -285,7 +294,8 @@ export function createMilitaryBatch(parent,{capacity=2048,world}={}){
       if(world?.surface)rigidSurfacePoseMatrix(world,unit.x,unit.y,unit.z,chartHeadingForSurface(world,unit.x,unit.z,unit.heading),matrix).scale(scale);
       else{rotation.setFromAxisAngle(up,unit.heading);matrix.compose(unit,rotation,scale);}
       mesh.setMatrixAt(i,matrix);poseWrites++;
-      mesh.geometry.attributes.militaryState.setXYZ(i,unit.moving?(unit.sprinting?2:1):0,unit.phase,unit.attackStart);
+      const falling=unit.kind==='soldier'&&Number.isFinite(unit.deathStart);
+      mesh.geometry.attributes.militaryState.setXYZ(i,falling?-1:unit.moving?(unit.sprinting?2:1):0,falling?unit.deathStart:unit.phase,falling?(unit.deathDrop??0):unit.attackStart);
       mesh.geometry.attributes.militaryAim.setXYZW(i,unit.aimYaw,unit.elevation,unit.pitch,unit.roll);
       mesh.geometry.attributes.militaryTravel.setXY(i,unit.leftTravel,unit.rightTravel);
       const color=unit.colors.body;mesh.geometry.attributes.militaryBody.setXYZ(i,color.r,color.g,color.b);

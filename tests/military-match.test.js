@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMilitarySimulation} from '../src/military-simulation.js';
+import {createMilitarySimulation,MILITARY_RULES} from '../src/military-simulation.js';
 import {createMilitaryNavigation} from '../src/military-navigation.js';
 import {createMatchState} from '../src/match-state.js';
 import {Vector3} from 'three';
@@ -53,7 +53,7 @@ test('direct vehicle input respects bounded steering and manual cannon blind spo
 
 test('globe direct movement, navigation and range remain physical across longitude seams at high latitude',()=>{
   const spawn={x:Math.PI*100-.6,z:-120,heading:Math.PI/2},players=[{id:'a',teamId:'blue',spawn}],f=fixture({players,surface:globe}),unit=f.sim.controlledUnit('a'),start={x:unit.x,z:unit.z};
-  tick(f.sim,2,()=>f.sim.setDirectControl('a',{forward:1,aimYaw:Math.PI/2}));assert.ok(unit.x<0,'crosses date line');assert.ok(surfaceDistance(f.world,start,unit)>4);assert.ok(surfaceDistance(f.world,start,unit)<5);
+  tick(f.sim,2,()=>f.sim.setDirectControl('a',{forward:1,aimYaw:Math.PI/2}));assert.ok(unit.x<0,'crosses date line');assert.ok(surfaceDistance(f.world,start,unit)>4);assert.ok(surfaceDistance(f.world,start,unit)<MILITARY_RULES.soldier.speed*2);
   const target=surfaceOffset(f.world,unit.x,unit.z,8,0);f.sim.release('a');assert.equal(f.sim.command('a',[unit.id],{type:'move',...target}).ok,true);tick(f.sim,5);assert.ok(surfaceDistance(f.world,unit,target)<.1);
   const nav=createMilitaryNavigation(f.world,{surfaceAt:()=>({type:'ground',height:0})});assert.equal(nav.nearest({x:0,z:200},.24),null);assert.ok(nav.segment(start,target,.24));nav.dispose();
 });
