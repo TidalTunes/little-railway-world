@@ -73,7 +73,7 @@ const calendarWallTime=()=>daylightStartedAt===undefined?0:(performance.now()-da
 const loopGameplay=()=>model?.gameplay?.economy==='loops';
 let gameplayPaused=false;
 function calendarState(wallSeconds=calendarWallTime()){
-  return calendar.setPaused(loopGameplay()&&(document.hidden||gameplayPaused&&!walkingMode),wallSeconds);
+  return calendar.setPaused(!!model?.gameplay?.training||loopGameplay()&&(document.hidden||gameplayPaused&&!walkingMode),wallSeconds);
 }
 const nightSky=createNightSky(scene,mapScene);
 const walkingSky=createWalkingSky(scene),walkingSunDirection=new THREE.Vector3();
@@ -102,6 +102,7 @@ const walkingInput=createWalkingInput(canvas,{isActive:()=>walkingMode||characte
   combat:()=>!!military?.matchMode,canLook:()=>!military?.modal,
   onLockChange:locked=>{canvas.dataset.pointerLocked=String(locked);refreshCanvasCursor();},
   onKey:event=>{
+    if(model?.gameplay?.training&&['e','b','t','r','enter'].includes(event.key.toLowerCase()))return true;
     if(military?.matchMode&&(military.modal||military.controlledUnit?.kind!=='soldier')&&['e','b'].includes(event.key.toLowerCase()))return true;
     if(military?.role==='tps'&&event.key.toLowerCase()==='t')return true;
     return settlement?.keyDown(event)??false;
@@ -278,7 +279,7 @@ async function loadWorld(input={}){
     mapWorld=nextMap;surfaceShell=nextShell;detailBase=nextBase;mapScene.add(mapWorld.root);scene.add(root);authoring=config;time=0;
     shaderReady=false;shaderJob=null;generationMs=generated.milliseconds;fitWorld();
     if(model.gameplay)settlement=createSettlementController({canvas,world:model,parent:root,mapParent:mapWorld.root,markerParent:scene,markerMapParent:mapScene,detail,getPlayer:()=>walker,
-      getPermissions:()=>({build:!military?.matchMode||military.controlledUnit?.kind==='soldier',strategy:military?.role!=='tps'}),
+      getPermissions:()=>({build:!model.gameplay?.training&&(!military?.matchMode||military.controlledUnit?.kind==='soldier'),strategy:!model.gameplay?.training&&military?.role!=='tps'}),
       onView:()=>{if(walkingMode)leaveWalking();else{enterWalking();walkingInput.requestLook();}},onClaimPointer:()=>view.claimPointer(),reducedMotion});
     walker=createWalkingPlayer(root,model,{getCollisionPlacements:()=>settlement?settlement.getCollisionPlacements():detail.getCollisionPlacements(),
       getCollisionTrains:()=>settlement?.getCollisionTrains()??[],getCollisionLines:()=>settlement?.railwayLines??model.lines,
@@ -298,7 +299,8 @@ async function loadWorld(input={}){
     if(walkSpawn)walkingDetail.update(walkSpawn,{visible:false});
     canvas.dataset.cities=String(model.cities.length);canvas.dataset.trains=String(trains.length);
     canvas.dataset.surface=surfaceFor(model)?'sphere':'plane';
-    if(settlement)canvas.setAttribute('aria-label','Team match. V changes between field control and map command; Q chooses a unit. WASD moves, mouse or arrow keys aim, left click fires, E harvests, B builds, and Space jumps as infantry. Railway settlement. Explore on foot, build your town, and connect directed railway circuits. Select tracks in overview to add trains. Recruit infantry, tanks, artillery and helicopters with 1–4. Drag to select units in overview, then right-click to move or attack. Middle-drag or WASD moves the strategy camera.');
+    if(model.gameplay?.training)canvas.setAttribute('aria-label','Combat test range. Keys 1–4 switch directly between infantry, tank, artillery and helicopter. Q opens the unit roster. WASD moves; mouse or arrow keys aim the crosshair; left click fires. Space jumps and Shift runs as infantry. V switches between ground and overview. Enemy targets reset after three seconds.');
+    else if(settlement)canvas.setAttribute('aria-label','Team match. V changes between field control and map command; Q chooses a unit. WASD moves, mouse or arrow keys aim the crosshair, left click fires, E harvests, B builds, and Space jumps as infantry. Railway settlement. Explore on foot, build your town, and connect directed railway circuits. Select tracks in overview to add trains. Recruit infantry, tanks, artillery and helicopters with 1–4. Drag to select units in overview, then right-click to move or attack. Middle-drag or WASD moves the strategy camera.');
     else canvas.setAttribute('aria-label',artCanvasDescription);
     if(document.activeElement===document.body)canvas.focus({preventScroll:true});
     if(loopGameplay()){

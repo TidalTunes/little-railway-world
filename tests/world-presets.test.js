@@ -4,23 +4,31 @@ import {launchLayout,createLaunchWorld} from '../src/world-presets.js';
 import {createIslandWorld} from '../src/island-world.js';
 import {createSettlementWorld} from '../src/settlement-world.js';
 import {createMatchWorld} from '../src/match-world.js';
+import {createTpsRangeWorld} from '../src/tps-range-world.js';
 import {createEarthWorld} from '../src/earth-world.js';
 import {createStressWorld} from '../src/stress-world.js';
 
 const parameters=query=>new URLSearchParams(query);
 const baseUrl='https://example.test/little-railway-world/';
 
-test('normal and seeded launches open the smaller four-team island match',async()=>{
+test('normal and seeded launches open the tiny TPS controls range',async()=>{
   for(const query of ['', 'seed=game-design']){
     const params=parameters(query),input=await createLaunchWorld(params,baseUrl);
-    assert.equal(launchLayout(params),'match');
-    assert.deepEqual(input,createMatchWorld(query?{seed:'game-design'}:{}));
+    assert.equal(launchLayout(params),'tps-range');
+    assert.deepEqual(input,createTpsRangeWorld(query?{seed:'game-design'}:{}));
     assert.equal(input.surface??null,null);
     assert.equal(input.camera.startInDetail,true);
     assert.equal(input.cities.length,0);assert.equal(input.traffic.trainCount,0);
     assert.equal(input.gameplay.starterHouse.kind,'house');
-    assert.equal(input.gameplay.match.players.length,16);assert.equal(input.gameplay.match.teams.length,4);
+    assert.equal(input.gameplay.match.players.length,1);assert.equal(input.gameplay.training.units.length,7);
   }
+});
+
+test('the range has an explicit link and the four-team island remains available',async()=>{
+  assert.deepEqual(await createLaunchWorld(parameters('layout=tps-range&seed=controls'),baseUrl),createTpsRangeWorld({seed:'controls'}));
+  const input=await createLaunchWorld(parameters('layout=match'),baseUrl);
+  assert.deepEqual(input,createMatchWorld());
+  assert.equal(input.gameplay.match.players.length,16);assert.equal(input.gameplay.match.teams.length,4);
 });
 
 test('the larger twelve-team Earth match remains available through its explicit preset',async()=>{

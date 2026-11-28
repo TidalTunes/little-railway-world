@@ -1,5 +1,11 @@
 # Little Railway World
 
+## Current controls testing baseline
+
+The default launch is temporarily a 96 × 88 flat firing range (`?layout=tps-range`). It provides one player infantry and a free tank, artillery and helicopter, with four stationary enemy targets and clear firing lanes. Number keys 1–4 switch units directly; Q retains the roster and V the map. Targets do not return fire and respawn after three seconds. Daylight is fixed, and recruitment, building and harvesting are disabled in this preset. Aim comes from the screen crosshair through an over-the-shoulder camera; projectiles leave the physical weapon muzzle toward that point, respecting weapon articulation and obstruction.
+
+The regular 4-team, 16-player island remains at `?layout=match`; the 12-team, 144-player globe remains at `?layout=match-earth`. Both retain normal daytime starting balances (40 Resources, 12 Food, 50 Gold), shared team founding, unit possession and city capture. The sections below retain the earlier development brief and historical design decisions; this baseline takes precedence for the current default.
+
 ## Register
 
 brand

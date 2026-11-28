@@ -12,15 +12,15 @@ const count=value=>Math.max(0,Math.floor(Number(value)||0));
 
 /** Purchase shortcuts are presented beside real miniature portraits. Selection
  * and world input remain the controller's responsibility; no tutorial layer. */
-export function createMilitaryHud({parent=globalThis.document?.body,onBuy,team,portraits={},document:doc=parent?.ownerDocument}={}){
+export function createMilitaryHud({parent=globalThis.document?.body,onBuy,team,training=false,portraits={},document:doc=parent?.ownerDocument}={}){
   const root=doc.createElement('aside');root.className='military-hud';root.setAttribute('aria-label','Military units');
   root.style.setProperty('--military-team',`#${militaryColors(team).body.getHexString()}`);
-  root.innerHTML=`<div class="military-unit-rail" role="group" aria-label="Recruit units">${MILITARY_PURCHASES.map(unit=>
+  root.innerHTML=`<div class="military-unit-rail" data-military="rail" role="group" aria-label="Recruit units">${MILITARY_PURCHASES.map(unit=>
     `<button type="button" class="military-buy" data-military="${unit.kind}" aria-keyshortcuts="${unit.key}" disabled>
       <kbd>${unit.key}</kbd><span class="military-unit-count" data-military="${unit.kind}-count" hidden></span>
       <img class="military-portrait" data-military="${unit.kind}-portrait" alt="" draggable="false" hidden>
       <span class="military-unit-label">${unit.label}</span>
-      <span class="military-unit-cost"><span>${resourceIcon('resources')}<b>${unit.resources}</b></span>${unit.food?`<span>${resourceIcon('food')}<b>${unit.food}</b></span>`:''}</span>
+      <span class="military-unit-cost" data-military="${unit.kind}-cost"><span>${resourceIcon('resources')}<b>${unit.resources}</b></span>${unit.food?`<span>${resourceIcon('food')}<b>${unit.food}</b></span>`:''}</span>
     </button>`).join('')}</div>
     <div class="military-zone" data-military="zone" title="Friendly units inside your city’s spawn zone take half damage"><span>Spawn zone</span><span>${shield}½ damage</span></div>
     <div class="military-selection" data-military="selection" hidden><strong data-military="selected"></strong><span class="military-protected" data-military="protected" hidden>${shield}<span>½</span></span></div>
@@ -29,7 +29,9 @@ export function createMilitaryHud({parent=globalThis.document?.body,onBuy,team,p
   let disposed=false,lastKey='',current={resources:0,food:0,available:false},listeners=[];
   function buy(kind){
     const unit=MILITARY_PURCHASES.find(item=>item.kind===kind);
-    if(disposed||root.hidden||!unit||!current.available||current.resources<unit.resources||current.food<unit.food)return false;
+    if(disposed||root.hidden||!unit)return false;
+    if(current.training){if(!count(current.counts?.[kind]))return false;}
+    else if(!current.available||current.resources<unit.resources||current.food<unit.food)return false;
     onBuy?.(kind);return true;
   }
   for(const unit of MILITARY_PURCHASES){const click=()=>buy(unit.kind);nodes[unit.kind].addEventListener('click',click);listeners.push([nodes[unit.kind],'click',click]);}
@@ -43,12 +45,23 @@ export function createMilitaryHud({parent=globalThis.document?.body,onBuy,team,p
   function update(props={}){
     if(disposed)return;
     const wallet=typeof props.resources==='object'?props.resources:null;
-    current={resources:count(wallet?.resources??props.resources),food:count(props.food??wallet?.food),available:props.available!==false,disabledReason:props.disabledReason??'No spawn zone available'};
-    root.hidden=props.visible===false;root.dataset.walking=String(!!props.walking);
+    current={training:props.training??training,controlledKind:props.controlledKind??null,counts:props.counts??{},resources:count(wallet?.resources??props.resources),food:count(props.food??wallet?.food),available:props.available!==false,disabledReason:props.disabledReason??'No spawn zone available'};
+    root.hidden=props.visible===false;root.dataset.walking=String(!!props.walking);root.dataset.training=String(!!current.training);
     const selected=count(props.selectedCount),protectedCount=Math.min(selected,count(props.shieldedCount)),counts=props.counts??{},feedback=typeof props.feedback==='string'?props.feedback:props.feedback?.message??'';
     const key=JSON.stringify([current,selected,protectedCount,counts,feedback]);if(key===lastKey)return;lastKey=key;
+    nodes.rail.setAttribute('aria-label',current.training?'Control a unit':'Recruit units');nodes.zone.hidden=!!current.training;
     for(const unit of MILITARY_PURCHASES){
       const button=nodes[unit.kind],affordable=current.resources>=unit.resources&&current.food>=unit.food;
+      const controlled=current.training&&current.controlledKind===unit.kind;
+      button.dataset.controlled=String(controlled);
+      if(current.training)button.setAttribute('aria-pressed',String(controlled));else button.removeAttribute('aria-pressed');
+      nodes[`${unit.kind}-cost`].hidden=!!current.training;
+      if(current.training){
+        const available=count(counts[unit.kind])>0;button.disabled=!available;button.dataset.affordable='true';
+        button.title=`Control ${unit.label.toLowerCase()} · ${unit.key}${available?'':' · Unavailable'}`;
+        button.setAttribute('aria-label',`Control ${unit.label.toLowerCase()}${available?'':'. Unavailable'}`);
+        nodes[`${unit.kind}-count`].hidden=true;continue;
+      }
       button.disabled=!current.available||!affordable;button.dataset.affordable=String(affordable);
       const cost=`${unit.resources} ${unit.resources===1?'Resource':'Resources'}${unit.food?` + ${unit.food} Food`:''}`;
       const missing=[];if(current.resources<unit.resources)missing.push(`${unit.resources-current.resources} more Resources`);if(current.food<unit.food)missing.push(`${unit.food-current.food} more Food`);
@@ -57,7 +70,7 @@ export function createMilitaryHud({parent=globalThis.document?.body,onBuy,team,p
       button.setAttribute('aria-label',`Recruit ${unit.label.toLowerCase()} for ${cost}${reason?`. ${reason}`:''}`);
       const total=count(counts[unit.kind]);nodes[`${unit.kind}-count`].hidden=!total;write(nodes[`${unit.kind}-count`],total);
     }
-    nodes.selection.hidden=!selected;write(nodes.selected,`${selected} selected`);nodes.protected.hidden=!protectedCount;
+    nodes.selection.hidden=!!current.training||!selected;write(nodes.selected,`${selected} selected`);nodes.protected.hidden=!!current.training||!protectedCount;
     nodes.protected.title=`${protectedCount} ${protectedCount===1?'unit':'units'} in your spawn zone · Half damage`;
     nodes.protected.setAttribute('aria-label',nodes.protected.title);nodes.feedback.hidden=!feedback;write(nodes.feedback,feedback);
   }

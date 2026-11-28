@@ -1,12 +1,14 @@
 # Little Railway World
 
-[Play the island match](https://tidaltunes.github.io/little-railway-world/) · [12×12 globe match](https://tidaltunes.github.io/little-railway-world/?layout=match-earth) · [Saved Earth](https://tidaltunes.github.io/little-railway-world/?layout=earth) · [Trading island](https://tidaltunes.github.io/little-railway-world/?layout=settlement) · [Europe](https://tidaltunes.github.io/little-railway-world/?layout=europe) · [256 cities / 2,048 trains](https://tidaltunes.github.io/little-railway-world/?layout=stress&cities=256&trains=2048) · [Classic layout](https://tidaltunes.github.io/little-railway-world/?layout=classic)
+[Play the TPS range](https://tidaltunes.github.io/little-railway-world/) · [4×4 island match](https://tidaltunes.github.io/little-railway-world/?layout=match) · [12×12 globe match](https://tidaltunes.github.io/little-railway-world/?layout=match-earth) · [Saved Earth](https://tidaltunes.github.io/little-railway-world/?layout=earth) · [Trading island](https://tidaltunes.github.io/little-railway-world/?layout=settlement) · [Europe](https://tidaltunes.github.io/little-railway-world/?layout=europe) · [256 cities / 2,048 trains](https://tidaltunes.github.io/little-railway-world/?layout=stress&cities=256&trains=2048) · [Classic layout](https://tidaltunes.github.io/little-railway-world/?layout=classic)
 
 A low-poly railway world and settlement game built with Three.js. Compact towns, simple low-poly silhouettes, and colorful trains stay readable from a wide view. Broad farmland, forest, plains, desert, ocean, and mountain regions give the miniature a sense of geography. Painted surface grain, crop rows, cacti, station lanterns, grazing sheep, swallows, butterflies, boats, and a balloon reward a closer look. Five-minute days alternate with five-minute nights, moving the sun, moon and shadows across the landscape. Blue moonlight, amber windows, fireflies and stars appear after sunset.
 
 Explore four camera layers. Scroll between three strategy views: a simplified network overview from far away, the isometric miniature at the middle distance, and a close isometric view. The overview keeps broad terrain, bold ivory-cased railways, moving trains, and owner-colored city stamps. City stamps span 25–39 screen pixels, train markers 6 × 15 pixels, and rail ink 3 pixels; dense city groups retain large priority stamps and small secondary dots that expand as the camera moves closer. Zoom out beyond the initial framing and the network gradually disappears, leaving a quiet landscape. Hidden markers skip drawing and uploads while trains continue their journeys. Click or tap a train to move closer and follow its journey. Both representations show the same running simulation. Press **V** to step into that same world as an infantry player, with a perspective camera and extra nearby scenery. Press **V** again to zoom back to an overview centered on the character. The same traveller stays visible in the world, with a small location dot at map scale. Your position and camera heading are retained between visits. The default match starts beside the player’s home; the saved populated island starts beside Westhaven station.
 
-The default match takes place on a **504 × 396 flat island with 4 teams of 4 players**, spread across its woodlands, river corridors and dry eastern country. You control Verdant 1; the remaining 15 participants are local bots using the same team, possession, construction and capture rules. Each team has a nearby neutral food village. The larger 12-team, 144-player Earth match remains available at `?layout=match-earth`. Everyone starts at **daytime** with one home, one infantry body, **40 Resources, 12 Food and 50 Gold**. Networking is not implemented yet.
+The default is temporarily a **96 × 88 TPS firing range** (`?layout=tps-range`) for tuning controls. Four open lanes provide infantry, tank, artillery and helicopter targets at appropriate weapon ranges. **1–4** switches immediately between your four units; **Q** opens the roster, and **V** switches to the map. The camera sits over the shoulder and the screen crosshair determines the aim point, with shots leaving the actual weapon muzzle. Targets remain stationary, do not return fire, and respawn after three seconds. Daylight stays fixed; recruitment, harvesting and construction are disabled here so each test stays repeatable.
+
+The **504 × 396 flat island with 4 teams of 4 players** remains at `?layout=match`, with teams spread across its woodlands, river corridors and dry eastern country. You control Verdant 1; the remaining 15 participants are local bots using the same team, possession, construction and capture rules. Each team has a nearby neutral food village. The larger 12-team, 144-player Earth match remains available at `?layout=match-earth`. Everyone starts at **daytime** with one home, one infantry body, **40 Resources, 12 Food and 50 Gold**. Networking is not implemented yet.
 
 Players start as hybrid commanders. Allied homes can found a shared city: its third house triggers an equal draw among eligible contributing players. The winner owns and names the city; other contributors may keep founding elsewhere or permanently join the field. Building in an established allied city offers the same choice. Separate allied cities keep separate inventories and economies, share railway reach, and cannot damage each other.
 
@@ -78,7 +80,7 @@ The canvas receives keyboard focus on startup. Click it again if focus has moved
 | Left click | Fire in third person; confirm while building. |
 | B | Select or cancel house placement, only in third person. |
 | T | Plan a railway in overview. |
-| 1 / 2 / 3 / 4 | Recruit infantry / tank / artillery / helicopter. |
+| 1 / 2 / 3 / 4 | Switch infantry / tank / artillery / helicopter in the range; recruit in matches. |
 | Left drag / Shift + click or drag | Select your army / add to the selection in overview. |
 | Right click | Move selected units, or attack the clicked enemy. |
 | Middle drag | Control the strategy camera while army selection is active. |
@@ -98,6 +100,7 @@ Controls use colored icons and keycaps, with names on hover or focus and short p
 
 | Module | Responsibility |
 | --- | --- |
+| `src/tps-range-world.js` | Tiny flat controls range, open firing lanes, four unit forms and stationary respawning targets. |
 | `src/match-world.js` | Four-team island match, archived twelve-team Earth match, independent starting homes and normal opening resources. |
 | `src/match-state.js` | Team allegiance, exclusive unit possession, permanent field roles and captured-city command slots. |
 | `src/match-hud.js` / `src/match-hud.css` | Unit handoffs, founding draw, role choices and capture offers. |

@@ -32,3 +32,9 @@
 @media(max-width:700px){.military-hud{right:max(9px,env(safe-area-inset-right));width:86px}.military-buy{min-height:93px;padding:3px 4px 6px}.military-portrait{width:82px;height:55px}.military-buy kbd{top:5px;left:5px}.military-unit-count{right:5px;top:6px}.military-selection{gap:4px}.military-protected svg{width:13px}.military-selection strong{font-size:9px}}
 @media(max-height:620px){.military-hud{width:90px}.military-buy{min-height:84px;padding-top:1px;padding-bottom:5px}.military-portrait{height:49px;width:86px}.military-unit-label{font-size:10px}.military-unit-cost{min-height:18px;margin-top:0}.military-unit-cost svg{width:17px;height:17px}.military-buy kbd{top:5px;left:5px}.military-unit-count{top:5px;right:5px}}
 @media(max-height:440px){.military-hud{top:56%;width:84px}.military-buy{min-height:65px}.military-portrait{height:35px;width:77px;margin-top:-2px}.military-unit-cost{min-height:16px}.military-unit-cost svg{width:15px;height:15px}.military-buy kbd{height:17px;min-width:16px;font-size:10px}.military-selection{margin-top:4px;padding:3px 2px}}
+
+.military-hud[data-training=true] .military-buy{min-height:82px;padding-bottom:9px}
+.military-buy[data-controlled=true]{background:color-mix(in srgb,var(--military-team) 32%,var(--hud-panel-deep,#102c30));box-shadow:inset 3px 0 var(--hud-edge,#c3a461)}
+.military-buy[data-controlled=true] .military-unit-label{color:#f1d89a}
+@media(max-height:620px){.military-hud[data-training=true] .military-buy{min-height:69px;padding-bottom:7px}}
+@media(max-height:440px){.military-hud[data-training=true] .military-buy{min-height:55px;padding-bottom:5px}}

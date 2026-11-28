@@ -9,3 +9,7 @@ body[data-player-role=tps] .settlement-development,body[data-player-role=tps] .s
 @keyframes match-draw{from{transform:translateY(-7px);opacity:.5}to{transform:translateY(7px);opacity:1}}@media(prefers-reduced-motion:reduce){.match-wheel[data-spinning=true] span{animation:none}}@media(max-width:760px){.match-banner{top:85px;font-size:11px}.match-picker{right:15px;top:130px;width:min(390px,calc(100vw - 30px))}.match-body{bottom:12px;gap:7px;padding:7px}.match-body-name{display:none}}
 
 .match-capture{position:absolute;top:72px;left:50%;transform:translateX(-50%);width:215px;text-align:center;color:#f9eed3;font-size:12px;text-shadow:0 1px 4px #102728}.match-capture>div{margin-top:8px;height:5px;border-radius:3px;background:#143a46bb;overflow:hidden}.match-capture i{display:block;height:100%;background:#e8bc60;transition:width .15s}
+
+.match-crosshair-dot{position:absolute;top:50%;left:50%;width:3px;height:3px;transform:translate(-50%,-50%);border-radius:50%;background:#fff7dd;box-shadow:0 0 1px 1px #1238}
+body[data-training=true] .settlement-hud,body[data-training=true] .loop-hud{display:none!important}
+@media(max-width:760px){.match-hud[data-training=true] .match-banner{top:max(18px,env(safe-area-inset-top))}.match-hud[data-training=true] .match-picker{top:76px}}

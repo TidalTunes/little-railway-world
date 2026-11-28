@@ -11,6 +11,12 @@ import {surfacePoint,surfaceNormal,surfaceFrame,surfaceOffset,surfaceDisplacemen
 
 export const WALKING=Object.freeze({height:PERSON_HEIGHT,radius:PERSON_RADIUS,speed:2.65,sprintSpeed:4.6,jumpSpeed:4.05,gravity:11.5,
   stepHeight:.32,maxSlope:.78,cameraDistance:2.85,cameraHeight:.50,spawnRailClearance:4.5,fov:54,near:.045,far:140});
+export const TPS_CAMERA=Object.freeze({
+  soldier:Object.freeze({distance:2.85,height:.82,shoulder:.44,pitch:.035}),
+  tank:Object.freeze({distance:6,height:1.8,shoulder:1.25,pitch:.06}),
+  artillery:Object.freeze({distance:6,height:1.65,shoulder:1.15,pitch:.045}),
+  helicopter:Object.freeze({distance:8,height:1.6,shoulder:1.5,pitch:.07}),
+});
 const tau=Math.PI*2,clamp=THREE.MathUtils.clamp;
 const physicsStep=1/120;
 const swingDuration=TRAVELLER_SWING_DURATION;
@@ -27,6 +33,7 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
   const position={x:0,y:0,z:0},previousPosition={x:0,y:0,z:0},renderPosition={x:0,y:0,z:0},velocity={x:0,y:0,z:0},matrix=new THREE.Matrix4(),frame=new THREE.Matrix4(),shadowTilt=new THREE.Matrix4().makeRotationX(-Math.PI/2);
   const up=new THREE.Vector3(),groundPoint=new THREE.Vector3(),target=new THREE.Vector3(),desired=new THREE.Vector3(),direction=new THREE.Vector3();
   const forwardVector=new THREE.Vector3(),rightVector=new THREE.Vector3(),ray=new THREE.Raycaster(),hits=[];ray.firstHitOnly=true;
+  const viewDirection=new THREE.Vector3(),cameraPivot=new THREE.Vector3();
   const contact={},slide={},escape={},stepPoint={},samplePoint={},renderOrigin={},renderDelta={},groundTarget=new THREE.Vector3();
   let collisionLines=getCollisionLines()??[],routeTree=polylineTree(collisionLines),railSegments=[],railFocus={x:Infinity,z:Infinity};
   const railA={},railB={};
@@ -178,10 +185,14 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
     // Feet follow continuous supports; only the viewing focus eases
     // those small height changes; camera position and aim share that same focus.
     cameraElevation=snap||dt<=0?renderPosition.y:THREE.MathUtils.lerp(cameraElevation,renderPosition.y,1-Math.exp(-14*dt));
-    const vehicle=followKind&&followKind!=='soldier';
-    target.copy(surfacePoint(world,renderPosition.x,cameraElevation+(vehicle?1:WALKING.cameraHeight),renderPosition.z,groundTarget));
-    const distance=followKind==='helicopter'?8:vehicle?6:WALKING.cameraDistance,horizontal=Math.cos(pitch)*distance;
+    const profile=TPS_CAMERA[followKind],distance=profile?.distance??WALKING.cameraDistance;
+    target.copy(surfacePoint(world,renderPosition.x,cameraElevation+(profile?.height??WALKING.cameraHeight),renderPosition.z,groundTarget));
+    cameraPivot.copy(target);
+    const horizontal=Math.cos(pitch)*distance;
     desired.copy(target).addScaledVector(rightVector,-Math.sin(orbit)*horizontal).addScaledVector(forwardVector,-Math.cos(orbit)*horizontal).addScaledVector(up,Math.sin(pitch)*distance);
+    // A possessed body sits below and to the left of the sightline. Cursor
+    // look controls the camera ray itself; it never looks back at the body.
+    if(profile)desired.addScaledVector(rightVector,-Math.cos(orbit)*profile.shoulder).addScaledVector(forwardVector,Math.sin(orbit)*profile.shoulder);
     direction.subVectors(desired,target);const length=direction.length();direction.divideScalar(length);
     const hit=cast(target,direction,length+.14);
     const obstruction=Math.min(hit?.distance??length,walkingRayDistance(bodies,target,direction,length),walkingRayDistance(trainBodies,target,direction,length));
@@ -191,6 +202,10 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
     // on every physics step. New obstacles retract immediately; recovery eases.
     cameraArm=snap||dt<=0||allowed<cameraArm?allowed:THREE.MathUtils.lerp(cameraArm,allowed,1-Math.exp(-15*dt));
     camera.position.copy(target).addScaledVector(direction,cameraArm);
+    if(profile){
+      viewDirection.copy(rightVector).multiplyScalar(Math.sin(orbit)*Math.cos(pitch)).addScaledVector(forwardVector,Math.cos(orbit)*Math.cos(pitch)).addScaledVector(up,-Math.sin(pitch));
+      target.copy(camera.position).addScaledVector(viewDirection,distance+8);
+    }
     camera.up.copy(up);camera.lookAt(target);camera.updateMatrixWorld(true);
   }
 
@@ -296,14 +311,14 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
     setPose(dt,poseSpeed,travelled);updateCamera(dt);
   }
 
-  return{root,camera,position,renderPosition,cameraTarget:target,velocity,stats,prepareSpawn,update,
+  return{root,camera,position,renderPosition,cameraTarget:target,cameraPivot,velocity,stats,prepareSpawn,update,
     /** Combat owns movement; this adapter supplies the same rigid globe camera
      * and construction aiming pose when a different body is possessed. */
     followUnit(unit,dt=0,input={}){
       if(!unit)return false;
       const changed=unit.id!==followId;
       followId=unit.id;followKind=unit.kind;active=initialized=true;
-      if(changed){orbit=unit.heading??0;pitch=unit.kind==='helicopter'?.38:.2;cameraArm=WALKING.cameraDistance;}
+      if(changed){orbit=unit.heading??0;pitch=TPS_CAMERA[unit.kind]?.pitch??.035;cameraArm=WALKING.cameraDistance;}
       orbit=wrap(orbit+(Number.isFinite(input.lookX)?input.lookX:0));
       pitch=clamp(pitch+(Number.isFinite(input.lookY)?input.lookY:0),-.38,Math.PI*65/180);
       Object.assign(position,{x:unit.x,y:unit.y,z:unit.z});Object.assign(renderPosition,position);Object.assign(previousPosition,position);

@@ -10,6 +10,7 @@ function documentFixture(){
     remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(child=>child!==this);this.parentElement=null;}
     setAttribute(name,value){this.attributes[name]=value;if(name.startsWith('data-'))this.dataset[name.slice(5)]=value;if(name==='hidden')this.hidden=true;if(name==='disabled')this.disabled=true;}
     getAttribute(name){return this.attributes[name]??null;}
+    removeAttribute(name){delete this.attributes[name];}
     set textContent(value){this._text=String(value);this.children=[];}
     get textContent(){return this._text+this.children.map(child=>child.textContent).join('');}
     set innerHTML(html){this.children=[];this._text='';const stack=[this];for(const match of html.matchAll(/<\/?([\w-]+)\b([^>]*?)>|([^<]+)/g)){
@@ -24,7 +25,7 @@ function documentFixture(){
   }
   const document={createElement:tag=>new Element(tag,document)};document.body=document.createElement('body');return document;
 }
-function fixture(){const document=documentFixture(),buys=[];const hud=createMilitaryHud({parent:document.body,onBuy:kind=>buys.push(kind),team:'teal'});const nodes=Object.fromEntries(hud.root.querySelectorAll('[data-military]').map(node=>[node.dataset.military,node]));return{document,hud,nodes,buys};}
+function fixture(options={}){const document=documentFixture(),buys=[];const hud=createMilitaryHud({parent:document.body,onBuy:kind=>buys.push(kind),team:'teal',...options});const nodes=Object.fromEntries(hud.root.querySelectorAll('[data-military]').map(node=>[node.dataset.military,node]));return{document,hud,nodes,buys};}
 
 test('military purchases use the combat prices and refuse unavailable or unaffordable purchases',()=>{
   const {hud,nodes,buys}=fixture();
@@ -63,4 +64,33 @@ test('unit button interactions stay out of world selection and disposal removes 
   hud.dispose();hud.dispose();assert.equal(document.body.children.length,0);assert.equal(hud.buy('tank'),false);
   nodes.tank.dispatch('click');hud.update({resources:100,food:100});hud.setPortraits({tank:'data:image/png;base64,BBB'});assert.deepEqual(buys,['artillery']);
   for(const node of [hud.root,...Object.values(nodes)])for(const listeners of node.listeners.values())assert.equal(listeners.size,0);
+});
+
+test('training portraits switch available fixtures without prices, counts or spawn shields',()=>{
+  const {hud,nodes,buys}=fixture({training:true});
+  try{
+    hud.update({resources:0,food:0,available:false,counts:{soldier:1,tank:1,artillery:0,helicopter:1},controlledKind:'tank',selectedCount:2,shieldedCount:2});
+    assert.equal(hud.root.dataset.training,'true');assert.equal(nodes.rail.getAttribute('aria-label'),'Control a unit');
+    assert.equal(nodes.zone.hidden,true);assert.equal(nodes.selection.hidden,true);assert.equal(nodes.protected.hidden,true);
+    for(const unit of MILITARY_PURCHASES){
+      assert.equal(nodes[`${unit.kind}-cost`].hidden,true);assert.equal(nodes[`${unit.kind}-count`].hidden,true);
+      assert.match(nodes[unit.kind].getAttribute('aria-label'),/^Control /);assert.doesNotMatch(nodes[unit.kind].title,/Resources|Food|Recruit|spawn/);
+    }
+    assert.equal(nodes.tank.getAttribute('aria-pressed'),'true');assert.equal(nodes.soldier.getAttribute('aria-pressed'),'false');
+    assert.equal(hud.buy('soldier'),true);assert.equal(hud.buy('artillery'),false);assert.equal(nodes.artillery.disabled,true);assert.match(nodes.artillery.title,/Unavailable/);
+    nodes.helicopter.dispatch('click');assert.deepEqual(buys,['soldier','helicopter']);
+    hud.update({counts:{tank:1},controlledKind:'soldier'});assert.equal(nodes.soldier.disabled,true);assert.equal(hud.buy('soldier'),false);
+    hud.update({counts:{tank:1},visible:false});assert.equal(hud.buy('tank'),false);
+  }finally{hud.dispose();}
+});
+
+test('update can enable training mode while a normal match retains recruitment rules',()=>{
+  const {hud,nodes,buys}=fixture();
+  try{
+    hud.update({training:true,counts:{artillery:1},controlledKind:'artillery'});assert.equal(hud.buy('artillery'),true);
+    assert.equal(nodes.artillery.dataset.controlled,'true');assert.equal(nodes['artillery-cost'].hidden,true);
+    hud.update({training:false,resources:0,food:0,counts:{artillery:1}});
+    assert.equal(hud.buy('artillery'),false);assert.equal(nodes.zone.hidden,false);assert.equal(nodes['artillery-cost'].hidden,false);
+    assert.match(nodes.artillery.getAttribute('aria-label'),/^Recruit /);assert.equal(nodes.artillery.dataset.controlled,'false');assert.deepEqual(buys,['artillery']);
+  }finally{hud.dispose();}
 });

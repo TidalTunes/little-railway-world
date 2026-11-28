@@ -5,16 +5,16 @@ const names={soldier:'Infantry',tank:'Tank',artillery:'Artillery',helicopter:'He
 
 /** Role decisions and body handoffs are explicit actions, separate from camera
  * movement. Only eligible, unoccupied bodies enter the deployment roster. */
-export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation,onView,onCursor,onResume}){
+export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation,onView,onCursor,onResume,training=false}){
   const doc=parent.ownerDocument,root=doc.createElement('aside');root.className='match-hud';
-  root.setAttribute('aria-label','Team and field command');
+  root.setAttribute('aria-label',training?'Test range controls':'Team and field command');root.dataset.training=String(!!training);
   root.innerHTML=`<div class="match-banner"><i aria-hidden="true">◆</i><span data-match="team"></span><span class="match-role" data-match="role"></span></div>
     <div class="match-body" data-match="body"><span class="match-body-name" data-match="body-name"></span><span class="match-health"><i data-match="health"></i></span>
       <button data-action="picker" title="Choose a unit · Q"><kbd>Q</kbd> Switch unit</button><button data-action="view"><kbd>V</kbd><span data-match="view-label">Map</span></button></div>
     <div class="match-capture" data-match="capture" hidden><span data-match="capture-label"></span><div><i data-match="capture-progress"></i></div></div>
-    <div class="match-crosshair" data-match="crosshair" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="match-crosshair" data-match="crosshair" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><b class="match-crosshair-dot"></b></div>
     <section class="match-picker" data-match="picker" aria-label="Choose a unit" hidden>
-      <header><span><small>DEPLOYMENT</small><strong data-match="picker-title">Your units</strong></span><button data-action="close-picker" aria-label="Close unit selection">×</button></header>
+      <header><span><small>${training?'TEST RANGE':'DEPLOYMENT'}</small><strong data-match="picker-title">Your units</strong></span><button data-action="close-picker" aria-label="Close unit selection">×</button></header>
       <div class="match-filters" data-match="filters"><button data-filter="all" aria-pressed="true">All</button>${Object.entries(names).map(([id,name])=>`<button data-filter="${id}" aria-pressed="false">${name}</button>`).join('')}</div>
       <div class="match-roster" data-match="roster"></div><p data-match="empty" hidden>No available units</p>
       <footer><button data-action="previous">‹</button><span data-match="page"></span><button data-action="next">›</button></footer>
@@ -25,7 +25,7 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
     </section><p class="match-notice" data-match="notice" role="status" hidden></p>`;
   parent.append(root);
   const nodes=Object.fromEntries([...root.querySelectorAll('[data-match]')].map(node=>[node.dataset.match,node]));
-  write(nodes.team,team?.name??'Your team');
+  write(nodes.team,training?'Test range':team?.name??'Your team');write(nodes.role,training?'LIVE FIRE':'');
   let state={},open=false,filter='all',page=0,rosterKey='',noticeTime=0,decision=null,decisionTime=0,queue=[],portraits={},winner=null,disposed=false;
   const participant=id=>state.players?.find(p=>p.id===id)?.name??id;
   function togglePicker(value=!open){const wasOpen=open;open=value;nodes.picker.hidden=!open;rosterKey='';if(open){page=0;onCursor?.();}else if(wasOpen)onResume?.();renderRoster();}
@@ -79,7 +79,7 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
   return {root,togglePicker,get modal(){return open||!!decision;},get pickerOpen(){return open;},
     setPortraits(value){portraits=value;rosterKey='';},
     notice(message){write(nodes.notice,message);noticeTime=3;nodes.notice.hidden=false;},
-    event(event){if(event.type==='match-won')winner=event.teamName??event.teamId;if(event.type==='city-founded'&&event.candidates?.includes(player.id)||event.type==='city-invitation'&&event.playerId===player.id||event.type==='city-award-offered'&&(event.toPlayerId??event.playerId)===player.id)queue.push(event);},
+    event(event){if(training)return;if(event.type==='match-won')winner=event.teamName??event.teamId;if(event.type==='city-founded'&&event.candidates?.includes(player.id)||event.type==='city-invitation'&&event.playerId===player.id||event.type==='city-award-offered'&&(event.toPlayerId??event.playerId)===player.id)queue.push(event);},
     close(){togglePicker(false);},
     update(dt,next){
       if(disposed)return;state=next;const tps=next.role==='tps',unit=next.unit;
@@ -88,12 +88,12 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
         queue=queue.filter(valid);if(decision&&!valid(decision))dismiss();
       }
       root.dataset.role=tps?'tps':'hybrid';root.dataset.walking=String(!!next.walking);
-      write(nodes.role,winner?'VICTORY':tps?'FIELD':'COMMAND');if(winner)write(nodes.team,`${winner} controls the world`);
-      const capture=next.capture;nodes.capture.hidden=!capture;
+      write(nodes.role,training?'LIVE FIRE':winner?'VICTORY':tps?'FIELD':'COMMAND');if(winner&&!training)write(nodes.team,`${winner} controls the world`);
+      const capture=training?null:next.capture;nodes.capture.hidden=!capture;
       if(capture){write(nodes['capture-label'],`${capture.contested?'Contested':'Capturing'} · ${capture.name??'Enemy city'}`);nodes['capture-progress'].style.width=`${Math.min(1,capture.progress)*100}%`;}
       write(nodes['body-name'],unit?names[unit.kind]:'Choose a unit');
       nodes.health.style.width=`${Math.max(0,Math.min(1,(unit?.hp??0)/(unit?.maxHp??MILITARY_RULES[unit?.kind]?.health??1)))*100}%`;
-      write(nodes['view-label'],tps?'Deploy':next.walking?'Map':'Control');write(nodes['picker-title'],tps?'Allied units':'Your units');
+      write(nodes['view-label'],training?(next.walking?'Map':'Control'):tps?'Deploy':next.walking?'Map':'Control');write(nodes['picker-title'],training?'Test units':tps?'Allied units':'Your units');
       nodes.crosshair.hidden=!next.walking||next.building||!unit||open||!!decision;
       if(noticeTime>0){noticeTime-=dt;if(noticeTime<=0)nodes.notice.hidden=true;}
       if(!decision&&queue.length)startDecision(queue.shift());
