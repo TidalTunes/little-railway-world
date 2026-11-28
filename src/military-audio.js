@@ -2,8 +2,8 @@ import {Vector3} from 'three';
 import {surfaceDistance,surfacePoint} from './world-surface.js';
 
 export const MILITARY_AUDIO_RULES=Object.freeze({sampleRate:24000,variants:3,maxVoices:16,maxMachineguns:4,maxStartsPerFrame:6,maxEventsPerFrame:128,masterGain:.32,maxRotors:2,rotorFade:.4});
-export const MILITARY_SOUND_DURATIONS=Object.freeze({rifle:.26,machinegun:.13,cannon:1.35,howitzer:1.65,rocket:.55,ricochet:.18,impact:.80,blast:1.9,rotor:1});
-const GAIN={rifle:.58,machinegun:.35,cannon:.80,howitzer:.85,rocket:.52,ricochet:.16,impact:.50,blast:.86,rotor:.19};
+export const MILITARY_SOUND_DURATIONS=Object.freeze({rifle:.26,machinegun:.13,cannon:1.35,howitzer:1.65,rocket:.55,ricochet:.18,impact:.80,blast:1.9,rotor:.8});
+const GAIN={rifle:.58,machinegun:.35,cannon:.80,howitzer:.85,rocket:.52,ricochet:.16,impact:.50,blast:.86,rotor:.15};
 const GAP={rifle:.025,machinegun:.045,cannon:.055,howitzer:.08,rocket:.055,ricochet:.035,impact:.055,blast:.08,rotor:0};
 const HEAVY=new Set(['cannon','howitzer','impact','blast']);
 const TAU=Math.PI*2,clamp=(value,min=0,max=1)=>Math.max(min,Math.min(max,value));
@@ -14,15 +14,20 @@ let rememberedMuted=false;
 
 function synthesizeRotor(sampleRate,variant){
   const count=Math.ceil(MILITARY_SOUND_DURATIONS.rotor*sampleRate),samples=new Float32Array(count);
-  const blade=18+Math.abs(Math.trunc(variant))%3,phase=(seedHash(variant)%1024)/1024*TAU;
-  // Integer harmonics share a one-second period. The last-to-first seam is
-  // an ordinary sample step: no clipped noise tail, fade dip or silent gap.
-  const bands=[137,211,307,419,557,733,947,1213];
-  for(let i=0;i<count;i++){
-    const t=i/count,chop=(.5+.5*Math.sin(TAU*blade*t+phase))**4;
-    let air=0;for(let band=0;band<bands.length;band++)air+=Math.sin(TAU*bands[band]*t+phase*(band+1))/(bands.length+band*2);
-    const body=Math.sin(TAU*blade*2*t+phase)*.15+Math.sin(TAU*blade*4*t+phase*.7)*.07;
-    samples[i]=(body+air*(.27+chop*1.25))*.82;
+  const lowA=1-Math.exp(-TAU*110/sampleRate),midA=1-Math.exp(-TAU*850/sampleRate),dcA=1-Math.exp(-TAU*18/sampleRate);
+  let low=0,mid=0,dc=0;
+  // Preserve the original filtered-noise chop and 70 Hz engine body. The
+  // 0.8-second loop holds 14 whole rotor cycles; warming the repeating noise
+  // through the filters first closes the seam without a fade or silent gap.
+  for(let cycle=0;cycle<2;cycle++){
+    let seed=seedHash(`rotor:${variant}`);
+    for(let i=0;i<count;i++){
+      seed^=seed<<13;seed^=seed>>>17;seed^=seed<<5;
+      const t=i/sampleRate,n=(seed>>>0)/2147483648-1,chop=(.5+.5*Math.sin(TAU*17.5*t))**5;
+      low+=(n-low)*lowA;mid+=(n-mid)*midA;
+      const signal=(mid*1.9+low*1.6)*(.15+.85*chop)+Math.sin(TAU*70*t)*.075*(.4+.6*chop);
+      dc+=(signal-dc)*dcA;if(cycle===1)samples[i]=Math.tanh((signal-dc)*1.5)*.82;
+    }
   }
   return samples;
 }
