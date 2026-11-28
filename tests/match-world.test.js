@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMatchWorld,MATCH_RULES} from '../src/match-world.js';
+import {createMatchWorld,MATCH_RULES,EARTH_MATCH_RULES} from '../src/match-world.js';
+import {createFrontierIsland} from '../src/frontier-island.js';
 import {generateWorld,worldSurface} from '../src/world-model.js';
 import {surfaceDistance,surfaceOffset} from '../src/world-surface.js';
 import {normalizePlayers} from '../src/development.js';
@@ -8,47 +9,69 @@ import {preparePlayerBotScenery} from '../src/player-bot-world.js';
 import {prepareMilitaryScenery} from '../src/military-scenery.js';
 
 const input=createMatchWorld(),world=generateWorld(input,{detail:'network'});
+const earthInput=createMatchWorld({map:'earth'}),earth=generateWorld(earthInput,{detail:'network'});
 
-test('Earth match has twelve balanced teams with distinct deterministic players and ordinary daytime accounts',()=>{
-  const {match}=world.gameplay;
-  assert.equal(match.players.length,144);assert.equal(match.teams.length,12);assert.equal(new Set(match.players.map(p=>p.id)).size,144);
-  assert.equal(world.players.length,145,'neutral food villages have one separate shared owner');
-  assert.equal(world.gameplay.playerBots.length,143);assert.equal(match.localPlayerId,'teal');
-  assert.deepEqual(world.gameplay.military,{enabled:true,startResources:40,startFood:12,startGold:50});assert.equal(world.gameplay.startSeconds,0);
-  assert.equal(world.cities.length,0);assert.equal(world.lines.length,0);assert.equal(world.traffic.trainCount,0);
-  assert.deepEqual(normalizePlayers(input.players),world.players,'normalization preserves team identity');
-  for(const team of match.teams){const players=match.players.filter(p=>p.teamId===team.id);assert.equal(players.length,12);assert.deepEqual(team.playerIds,players.map(p=>p.id));for(const player of players){assert.equal(player.role,'hybrid');assert.deepEqual(world.players.find(p=>p.id===player.id).color,team.color);}}
-  assert.deepEqual(createMatchWorld().gameplay.match,match);
-  assert.notDeepEqual(createMatchWorld({seed:'another-match'}).gameplay.spawn,world.gameplay.spawn);
+for(const [label,source,network,rules]of [['island',input,world,MATCH_RULES],['archived Earth',earthInput,earth,EARTH_MATCH_RULES]]){
+  test(`${label} match has balanced teams with distinct deterministic players and daytime accounts`,()=>{
+    const {match}=network.gameplay,count=rules.teams*rules.playersPerTeam;
+    assert.equal(match.players.length,count);assert.equal(match.teams.length,rules.teams);assert.equal(new Set(match.players.map(p=>p.id)).size,count);
+    assert.equal(network.players.length,count+1,'neutral food villages have one separate shared owner');
+    assert.equal(network.gameplay.playerBots.length,count-1);assert.equal(match.localPlayerId,'teal');
+    assert.deepEqual(network.gameplay.military,{enabled:true,startResources:40,startFood:12,startGold:50});assert.equal(network.gameplay.startSeconds,0);
+    assert.equal(network.cities.length,0);assert.equal(network.lines.length,0);assert.equal(network.traffic.trainCount,0);
+    assert.deepEqual(normalizePlayers(source.players),network.players,'normalization preserves team identity');
+    for(const team of match.teams){const players=match.players.filter(p=>p.teamId===team.id);assert.equal(players.length,rules.playersPerTeam);assert.deepEqual(team.playerIds,players.map(p=>p.id));for(const player of players){assert.equal(player.role,'hybrid');assert.deepEqual(network.players.find(p=>p.id===player.id).color,team.color);}}
+    const map=label==='island'?'island':'earth';
+    assert.deepEqual(createMatchWorld({map}).gameplay.match,match);
+    assert.notDeepEqual(createMatchWorld({map,seed:'another-match'}).gameplay.spawn,network.gameplay.spawn);
+  });
+
+  test(`${label} players have dry, flat breathing room and equal reachable timber`,()=>{
+    const roster=network.gameplay.match.players;
+    for(const [index,player]of roster.entries()){
+      const home=player.starterHouse;
+      assert.deepEqual(worldSurface(network,player.spawn.x,player.spawn.z),{type:'ground',height:0});
+      assert.deepEqual(worldSurface(network,home.x,home.z),{type:'ground',height:0});
+      assert.equal(player.guaranteedTrees.length,8);
+      for(const other of roster.slice(0,index))assert.ok(surfaceDistance(network,home,other.starterHouse)>=rules.homeSpacing-1e-5);
+      for(const tree of player.guaranteedTrees){assert.ok(surfaceDistance(network,home,tree)<15);assert.deepEqual(worldSurface(network,tree.x,tree.z),{type:'ground',height:0});assert.ok(['tree','cactus'].includes(tree.kind));}
+    }
+  });
+
+  test(`${label} teams each have a nearby neutral level-two food village`,()=>{
+    const villages=network.gameplay.farmVillages;assert.equal(villages.cities.length,rules.teams);assert.equal(villages.houses.length,rules.teams*6);assert.equal(villages.farms.length,rules.teams*2);
+    assert.equal(villages.ownerId,'village-gray','the shared village art uses the neutral palette');
+    for(const [index,city]of villages.cities.entries()){
+      const team=network.gameplay.match.teams[index];
+      assert.equal(city.ownerId,'village-gray');assert.equal(city.level,2);assert.equal(city.houseCount,6);assert.equal(city.bot,true);
+      assert.ok(surfaceDistance(network,city,team.center)<(label==='island'?Math.min(network.bounds.width,network.bounds.depth)/2:450));
+      if(label==='island')assert.ok(network.gameplay.match.players.some(player=>player.teamId===team.id&&surfaceDistance(network,player.starterHouse,city)<=140),'each team has an opening food partner within railway range');
+      for(const house of villages.houses.filter(h=>h.cityId===city.id))assert.deepEqual(worldSurface(network,house.x,house.z),{type:'ground',height:0});
+    }
+  });
+}
+
+test('default roster uses a compact varied island with four separated team regions',()=>{
+  assert.deepEqual([MATCH_RULES.teams,MATCH_RULES.playersPerTeam],[4,4]);
+  assert.deepEqual([EARTH_MATCH_RULES.teams,EARTH_MATCH_RULES.playersPerTeam],[12,12]);
+  assert.equal(world.surface??null,null);
+  const island=createFrontierIsland({seed:input.seed});
+  for(const key of ['bounds','outline','mountains','rivers','biomes'])assert.deepEqual(input[key],island[key],'starting homes preserve the authored island geography');
+  const shortestSide=Math.min(world.bounds.width,world.bounds.depth),teams=world.gameplay.match.teams;
+  assert.ok(world.bounds.width<600&&world.bounds.depth<600,'test map fits a compact battlefield');
+  for(const [index,team]of teams.entries())for(const other of teams.slice(0,index))assert.ok(surfaceDistance(world,team.center,other.center)>shortestSide/4,'teams occupy separate regions');
+  assert.ok(new Set(world.gameplay.match.players.map(player=>player.biome)).size>=3,'starts exercise varied terrain');
 });
 
-test('every player has dry, flat physical breathing room and guaranteed reachable timber',()=>{
-  const roster=world.gameplay.match.players;
-  for(const [index,player]of roster.entries()){
-    const home=player.starterHouse;
-    assert.deepEqual(worldSurface(world,player.spawn.x,player.spawn.z),{type:'ground',height:0});
-    assert.deepEqual(worldSurface(world,home.x,home.z),{type:'ground',height:0});
-    assert.equal(player.guaranteedTrees.length,8);
-    for(const other of roster.slice(0,index))assert.ok(surfaceDistance(world,home,other.starterHouse)>=MATCH_RULES.homeSpacing-1e-5);
-    for(const tree of player.guaranteedTrees){assert.ok(surfaceDistance(world,home,tree)<15);assert.equal(worldSurface(world,tree.x,tree.z).height,0);assert.ok(['tree','cactus'].includes(tree.kind));}
-  }
-  for(const [index,team]of world.gameplay.match.teams.entries())for(const other of world.gameplay.match.teams.slice(0,index))assert.ok(surfaceDistance(world,team.center,other.center)>500,'teams occupy separate continental areas');
-});
-
-test('each continental team has a neutral level-two village supplying food near its starts',()=>{
-  const villages=world.gameplay.farmVillages;assert.equal(villages.cities.length,12);assert.equal(villages.houses.length,72);assert.equal(villages.farms.length,24);
-  assert.equal(villages.ownerId,'village-gray','the shared village art uses the neutral palette');
-  for(const [index,city]of villages.cities.entries()){
-    assert.equal(city.ownerId,'village-gray');assert.equal(city.level,2);assert.equal(city.houseCount,6);assert.equal(city.bot,true);
-    assert.ok(surfaceDistance(world,city,world.gameplay.match.teams[index].center)<450);
-    for(const house of villages.houses.filter(h=>h.cityId===city.id))assert.deepEqual(worldSurface(world,house.x,house.z),{type:'ground',height:0});
-  }
+test('archived Earth teams retain distinct continental regions',()=>{
+  assert.equal(earth.surface.type,'sphere');assert.equal(earth.surface.complete,true);
+  for(const [index,team]of earth.gameplay.match.teams.entries())for(const other of earth.gameplay.match.teams.slice(0,index))assert.ok(surfaceDistance(earth,team.center,other.center)>500);
 });
 
 test('globe combat shares a bounded canonical scenery catalog instead of generating the whole planet',()=>{
-  const calls=[],home=world.gameplay.starterHouse,tree={id:'near',kind:'tree',...surfaceOffset(world,home.x,home.z,5,0),y:0,radius:1};
-  const catalog=preparePlayerBotScenery(world,(network,request)=>{calls.push(request);return{placements:[tree,{id:'ocean',kind:'tree',x:0,y:0,z:0,radius:1}]};});
+  const calls=[],home=earth.gameplay.starterHouse,tree={id:'near',kind:'tree',...surfaceOffset(earth,home.x,home.z,5,0),y:0,radius:1};
+  const catalog=preparePlayerBotScenery(earth,(network,request)=>{calls.push(request);return{placements:[tree,{id:'ocean',kind:'tree',x:0,y:0,z:0,radius:1}]};});
   assert.ok(calls.length<100);assert.equal(calls.length,new Set(calls.map(r=>`${r.x}:${r.z}`)).size);
   assert.ok(catalog.every(p=>p.id==='near'));
-  assert.equal(prepareMilitaryScenery(world,()=>assert.fail('military should reuse the catalog')),catalog);
+  assert.equal(prepareMilitaryScenery(earth,()=>assert.fail('military should reuse the catalog')),catalog);
 });

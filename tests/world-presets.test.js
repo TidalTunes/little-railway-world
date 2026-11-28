@@ -10,16 +10,26 @@ import {createStressWorld} from '../src/stress-world.js';
 const parameters=query=>new URLSearchParams(query);
 const baseUrl='https://example.test/little-railway-world/';
 
-test('normal and seeded launches open a playable Earth match',async()=>{
+test('normal and seeded launches open the smaller four-team island match',async()=>{
   for(const query of ['', 'seed=game-design']){
     const params=parameters(query),input=await createLaunchWorld(params,baseUrl);
     assert.equal(launchLayout(params),'match');
     assert.deepEqual(input,createMatchWorld(query?{seed:'game-design'}:{}));
-    assert.equal(input.surface.type,'sphere');
+    assert.equal(input.surface??null,null);
     assert.equal(input.camera.startInDetail,true);
     assert.equal(input.cities.length,0);assert.equal(input.traffic.trainCount,0);
     assert.equal(input.gameplay.starterHouse.kind,'house');
+    assert.equal(input.gameplay.match.players.length,16);assert.equal(input.gameplay.match.teams.length,4);
+  }
+});
+
+test('the larger twelve-team Earth match remains available through its explicit preset',async()=>{
+  for(const seed of [undefined,'archived-match']){
+    const input=await createLaunchWorld(parameters(`layout=match-earth${seed?`&seed=${seed}`:''}`),baseUrl);
+    assert.deepEqual(input,createMatchWorld({map:'earth',...(seed?{seed}:{})}));
+    assert.equal(input.surface.type,'sphere');assert.equal(input.surface.complete,true);
     assert.equal(input.gameplay.match.players.length,144);assert.equal(input.gameplay.match.teams.length,12);
+    assert.equal(input.cities.length,0);assert.equal(input.traffic.trainCount,0);
   }
 });
 

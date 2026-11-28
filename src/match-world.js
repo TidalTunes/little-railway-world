@@ -1,4 +1,5 @@
 import {createEarthWorld,projectEarth} from './earth-world.js';
+import {createFrontierIsland} from './frontier-island.js';
 import {cityRandom} from './development.js';
 import {surfaceOffset,surfaceDistance} from './world-surface.js';
 import {mountainFootprintDistance} from './mountain-shape.js';
@@ -7,34 +8,38 @@ import {FARM_VILLAGE_PLAYER} from './farm-villages.js';
 import {createFarmEstate} from './farmland.js';
 import {settlementMilestone} from './settlement-progression.js';
 
-export const MATCH_RULES=Object.freeze({teams:12,playersPerTeam:12,homeSpacing:38,sceneryRadius:36});
-const REGIONS=[['teal','Verdant',14,51,185],['coral','Ember',-104,54,28],['gold','Ochre',-96,33,83],['blue','Cobalt',-62,-8,255],
+export const MATCH_RULES=Object.freeze({teams:4,playersPerTeam:4,homeSpacing:38,sceneryRadius:36});
+export const EARTH_MATCH_RULES=Object.freeze({...MATCH_RULES,teams:12,playersPerTeam:12});
+const ISLAND_REGIONS=[['teal','Verdant',-107,-40,185],['coral','Ember',100,-85,28],
+  ['gold','Ochre',-108,82,83],['blue','Cobalt',95,95,255]];
+const EARTH_REGIONS=[['teal','Verdant',14,51,185],['coral','Ember',-104,54,28],['gold','Ochre',-96,33,83],['blue','Cobalt',-62,-8,255],
   ['violet','Iris',-63,-34,305],['orange','Saffron',-5,12,58],['rose','Rose',24,-22,350],['mint','Jade',69,51,150],
   ['indigo','Indigo',87,22,275],['lime','Citron',119,39,115],['cyan','Azure',132,55,220],['copper','Copper',132,-25,42]];
 const inRing=(ring,x,z)=>{let inside=false;for(let i=0,j=ring.length-1;i<ring.length;j=i++){const a=ring[i],b=ring[j];if((a[1]>z)!==(b[1]>z)&&x<(b[0]-a[0])*(z-a[1])/(b[1]-a[1])+a[0])inside=!inside;}return inside;};
 const polygons=(rings)=>rings.map(polygon=>({polygon,minX:Math.min(...polygon[0].map(p=>p[0])),maxX:Math.max(...polygon[0].map(p=>p[0])),minZ:Math.min(...polygon[0].map(p=>p[1])),maxZ:Math.max(...polygon[0].map(p=>p[1]))}));
 const contains=(regions,x,z)=>regions.some(({polygon,minX,maxX,minZ,maxZ})=>x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ&&inRing(polygon[0],x,z)&&!polygon.slice(1).some(r=>inRing(r,x,z)));
 
-/** The archived Earth remains untouched. A match reuses its geography and
- * scatters equal-sized teams across twelve broad, habitable continental areas. */
-export function createMatchWorld({seed='earth-match-v1'}={}){
-  const world=createEarthWorld({seed,trainCount:0}),land=polygons(world.biomes.geography.landInterior),lakes=polygons(world.biomes.geography.lakes??[]),ice=polygons(world.biomes.geography.ice??[]);
+/** The default is a shared island for quick four-team experiments. The full
+ * twelve-team Earth match remains available explicitly with map: 'earth'. */
+export function createMatchWorld({map='island',seed=map==='earth'?'earth-match-v1':'island-match-v1'}={}){
+  const earth=map==='earth',rules=earth?EARTH_MATCH_RULES:MATCH_RULES,regions=earth?EARTH_REGIONS:ISLAND_REGIONS;
+  const world=earth?createEarthWorld({seed,trainCount:0}):createFrontierIsland({seed}),land=polygons(world.biomes.geography.landInterior),lakes=polygons(world.biomes.geography.lakes??[]),ice=polygons(world.biomes.geography.ice??[]);
   const query={...world,rivers:world.rivers.map(r=>({...r,points:r.points.map(([x,z])=>({x,z}))}))};
   const dry=p=>contains(land,p.x,p.z)&&!contains(lakes,p.x,p.z)&&!contains(ice,p.x,p.z)
     &&riverBankDistance(query,p.x,p.z)>4&&world.mountains.every(m=>mountainFootprintDistance(m,p.x,p.z)>8);
   const biome=p=>world.biomes.sites.reduce((best,site)=>Math.hypot(site.x-p.x,site.z-p.z)<Math.hypot(best.x-p.x,best.z-p.z)?site:best).type;
   const safe=p=>dry(p)&&Array.from({length:8},(_,i)=>surfaceOffset(world,p.x,p.z,Math.sin(i*Math.PI/4)*9,Math.cos(i*Math.PI/4)*9)).every(dry);
   const teams=[],players=[],roster=[],trees=[];
-  for(const [teamIndex,[id,name,lon,lat,h]]of REGIONS.entries()){
-    const center=projectEarth(lon,lat),random=cityRandom(seed,`match:${id}`),phase=random()*Math.PI*2,color={l:.66,c:.13,h};
+  for(const [teamIndex,[id,name,x,z,h]]of regions.entries()){
+    const center=earth?projectEarth(x,z):{x,z},random=cityRandom(seed,`match:${id}`),phase=random()*Math.PI*2,color={l:.66,c:.13,h};
     const homes=[];
-    for(let attempt=0;attempt<1800&&homes.length<MATCH_RULES.playersPerTeam;attempt++){
-      const angle=phase+attempt*2.399963229728653,radius=attempt?16*Math.sqrt(attempt):0;
+    for(let attempt=0;attempt<1800&&homes.length<rules.playersPerTeam;attempt++){
+      const angle=phase+attempt*2.399963229728653,radius=attempt?16*Math.sqrt(earth?attempt:1+(attempt-1)%27):0;
       const p=surfaceOffset(world,center.x,center.z,Math.sin(angle)*radius,Math.cos(angle)*radius);
-      if(!safe(p)||homes.some(home=>surfaceDistance(world,p,home)<MATCH_RULES.homeSpacing))continue;
+      if(!safe(p)||homes.some(home=>surfaceDistance(world,p,home)<rules.homeSpacing)||roster.some(player=>surfaceDistance(world,p,player.starterHouse)<rules.homeSpacing))continue;
       homes.push(p);
     }
-    if(homes.length!==MATCH_RULES.playersPerTeam)throw new Error(`No safe match starts in ${name}`);
+    if(homes.length!==rules.playersPerTeam)throw new Error(`No safe match starts in ${name}`);
     teams.push({id,name,color,center:{...center},playerIds:[]});
     for(const [member,p]of homes.entries()){
       const playerId=teamIndex===0&&member===0?'teal':`team-${String(teamIndex+1).padStart(2,'0')}-player-${String(member+1).padStart(2,'0')}`;
@@ -58,8 +63,8 @@ export function createMatchWorld({seed='earth-match-v1'}={}){
   for(const [index,team]of teams.entries()){
     let center;
     for(let attempt=0;attempt<1600;attempt++){
-      const angle=attempt*2.399963229728653,radius=60+Math.sqrt(attempt)*9,p=surfaceOffset(world,team.center.x,team.center.z,Math.sin(angle)*radius,Math.cos(angle)*radius);
-      if(!safe(p)||roster.some(player=>surfaceDistance(world,p,player.starterHouse)<55)||farmVillages.cities.some(c=>surfaceDistance(world,p,c)<60))continue;
+      const angle=attempt*2.399963229728653,radius=earth?60+Math.sqrt(attempt)*9:Math.sqrt(attempt%160)*11,p=surfaceOffset(world,team.center.x,team.center.z,Math.sin(angle)*radius,Math.cos(angle)*radius);
+      if(!safe(p)||roster.some(player=>surfaceDistance(world,p,player.starterHouse)<(earth?55:36))||farmVillages.cities.some(c=>surfaceDistance(world,p,c)<60))continue;
       if(!Array.from({length:12},(_,i)=>surfaceOffset(world,p.x,p.z,Math.sin(i*Math.PI/6)*25,Math.cos(i*Math.PI/6)*25)).every(dry))continue;
       center=p;break;
     }
@@ -85,9 +90,10 @@ export function createMatchWorld({seed='earth-match-v1'}={}){
     for(let n=0;n<=steps;n++)farmVillages.reservations.push({id:`${path.id}:${i}:${n}`,x:a.x+(b.x-a.x)*n/steps,z:a.z+(b.z-a.z)*n/steps,radius:.62,kind:'path'});
   }
   reservations.push(...farmVillages.reservations);players.push(structuredClone(FARM_VILLAGE_PLAYER));
-  return {...world,name:'Earth · Twelve Banners',players,cities:[],connections:[],traffic:{trainCount:0,circuits:[]},camera:{...world.camera,startInDetail:true},
+  const name=earth?'Earth · Twelve Banners':'Longshore · Four Banners';
+  return {...world,name,players,cities:[],connections:[],traffic:{trainCount:0,circuits:[]},camera:{...world.camera,startInDetail:true},
     gameplay:{version:3,economy:'loops',ownerId:local.id,starterHouse:local.starterHouse,spawn:local.spawn,guaranteedTrees:trees,reservations,farmVillages,farmVillageCount:0,playerBots:bots,playerBotCount:bots.length,
       military:{enabled:true,startResources:40,startFood:12,startGold:50},startSeconds:0,
       match:{version:1,localPlayerId:local.id,teams,players:roster}},
-    geography:{...world.geography,name:'Earth · Twelve Banners',kind:'earth-match'}};
+    geography:{...world.geography,name,kind:earth?'earth-match':'island-match'}};
 }
