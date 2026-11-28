@@ -100,3 +100,21 @@ test('a nearby ridge stops a lower muzzle ray without changing a clear artillery
   f.sim.possess('teal','artillery');const landing={x:8,y:0,z:20};tick(f.sim,3,()=>aim(f.sim,landing));f.sim.drainEvents();tick(f.sim,.05,()=>aim(f.sim,landing,{fire:true}));
   const shell=f.sim.drainEvents().find(e=>e.type==='shot');assert.equal(shell.blocked,false);assert.ok(shell.arcHeight>5);assert.ok(Math.abs(shell.to.z-20)<.01);f.sim.dispose();
 });
+
+for(const [name,input,check] of [
+  ['stationary',{},unit=>Math.hypot(unit.x,unit.z)<.001],
+  ['right strafe',{right:1},unit=>unit.x<-2&&Math.abs(unit.z)<.001],
+  ['left strafe',{right:-1},unit=>unit.x>2&&Math.abs(unit.z)<.001],
+  ['backpedal',{forward:-1},unit=>unit.z<-2&&Math.abs(unit.x)<.001],
+])test(`infantry retains crosshair aim and fires while ${name}`,()=>{
+  const f=fixture([at('soldier'),at('soldier','target','coral',{x:0,z:4})]),unit=f.sim.units.find(u=>u.id==='soldier'),enemy=f.sim.units.find(u=>u.id==='target');
+  f.sim.possess('teal','soldier');tick(f.sim,1,()=>aim(f.sim,{x:0,y:.35,z:4}));f.sim.drainEvents();
+  tick(f.sim,1.5,()=>f.sim.setDirectControl('teal',{...input,aimYaw:0,aimAt:{x:0,y:.35,z:4},fire:true}));
+  const shots=f.sim.drainEvents().filter(event=>event.type==='shot');assert.ok(shots.length>=2,'held fire continues while moving');assert.ok(enemy.hp<enemy.maxHp);assert.ok(Math.abs(unit.heading)<.001,'the body faces the aim direction');assert.ok(check(unit),'movement follows WASD independently of facing');f.sim.dispose();
+});
+
+test('infantry camera-relative diagonal movement keeps normal speed rather than adding strafe speed',()=>{
+  const f=fixture([at('soldier')]),unit=f.sim.units.find(u=>u.id==='soldier');f.sim.possess('teal','soldier');
+  tick(f.sim,1,()=>f.sim.setDirectControl('teal',{forward:1,right:1,aimYaw:Math.PI/2}));
+  assert.ok(unit.x>1&&unit.z>1);assert.ok(Math.hypot(unit.x,unit.z)<=MILITARY_RULES.soldier.speed);assert.ok(Math.abs(unit.heading-Math.PI/2)<.001);f.sim.dispose();
+});

@@ -123,11 +123,13 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   function manualMove(unit,input,dt){
     const spec=unitRules[unit.kind],motion=MILITARY_MOTION[unit.kind],air=unit.kind==='helicopter',length=Math.min(1,Math.hypot(input.forward,input.right)),normal=Math.max(1,Math.hypot(input.forward,input.right));
     const dx=(Math.sin(input.aimYaw)*input.forward-Math.cos(input.aimYaw)*input.right)/normal,dz=(Math.cos(input.aimYaw)*input.forward+Math.sin(input.aimYaw)*input.right)/normal;
-    const desired=length>.001?Math.atan2(dx,dz):input.aimYaw;
-    if(length>.001||unit.kind==='soldier')turnChassis(unit,desired,dt);
-    const error=Math.abs(militaryAngle(desired-unit.heading)),speed=spec.speed*(unit.kind==='soldier'&&input.sprint?1.65:1)*length*clamp((.8-error)/.6,0,1);
+    const infantry=unit.kind==='soldier',desired=infantry?input.aimYaw:length>.001?Math.atan2(dx,dz):input.aimYaw;
+    // Infantry keeps its weapon toward the sightline while WASD independently
+    // strafes or backpedals. Vehicle chassis still steer into their travel.
+    if(length>.001||infantry)turnChassis(unit,desired,dt);
+    const error=Math.abs(militaryAngle(desired-unit.heading)),speed=spec.speed*(infantry&&input.sprint?1.65:1)*length*(infantry?1:clamp((.8-error)/.6,0,1));
     unit.speed=militaryApproach(unit.speed,speed,(speed>unit.speed?motion.acceleration:motion.braking)*dt);
-    const step=unit.speed*dt*(error>1.1?0:1),sx=Math.sin(unit.heading)*step,sz=Math.cos(unit.heading)*step,next=offset(unit,sx,sz);
+    const step=unit.speed*dt*(infantry?(length>.001?1:0):(error>1.1?0:1)),sx=(infantry?dx/Math.max(length,.001):Math.sin(unit.heading))*step,sz=(infantry?dz/Math.max(length,.001):Math.cos(unit.heading))*step,next=offset(unit,sx,sz);
     const neighbors=spatial.query(unit,unit.radius+2),blocked=neighbors.some(other=>other!==unit&&other.hp>0&&(other.kind==='helicopter')===air&&distance(other,next)<unit.radius+other.radius+.035);
     if(step>.0001&&!blocked&&navigation.segment(unit,next,unit.radius,air)){unit.x=next.x;unit.z=next.z;unit.moving=true;}else if(step>.0001)unit.speed=0;
     const height=surfaceAt(unit.x,unit.z).height;
