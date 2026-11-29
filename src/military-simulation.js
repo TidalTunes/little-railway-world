@@ -304,10 +304,11 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   }
   function inputAimPoint(unit,input){
     let aimAt=input.aimAt;
+    // The range circle limits the landing point, not the cursor. Preview,
+    // turret alignment and firing all use the same terrain-height edge point.
     if(aimAt&&unit.kind==='artillery'&&distance(unit,aimAt)>unitRules.artillery.range){const d=delta(unit,aimAt),length=Math.hypot(d.x,d.z),point=offset(unit,d.x/length*unitRules.artillery.range,d.z/length*unitRules.artillery.range);aimAt={...point,y:surfaceAt(point.x,point.z).height};}
     return aimAt;
   }
-  function outsideArtilleryRange(unit,input){return unit.kind==='artillery'&&input.aimAt&&distance(unit,input.aimAt)>unitRules.artillery.range+1e-6;}
   function spreadForward(forward,angle){
     if(!angle)return forward;
     const azimuth=random()*Math.PI*2,radius=Math.sqrt(random())*Math.tan(angle),flat=Math.max(.0001,Math.hypot(forward.x,forward.z));
@@ -336,7 +337,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     if(unit.kind!=='artillery')({target,travel}=directHit(unit,muzzle,forward,travel));
     let horizontal=travel*flat;
     if(unit.kind==='artillery'){horizontal=Math.min(spec.range,solution?Math.hypot(solution.to.x-muzzle.x,solution.to.z-muzzle.z):spec.range);const duration=horizontal/(ARTILLERY_BALLISTICS.muzzleSpeed*flat);arcHeight=ARTILLERY_BALLISTICS.gravity*duration*duration/8;}
-    const valid=(solution?.valid??true)&&!outsideArtilleryRange(unit,input)&&(!aimAt||distance(unit,aimAt)>=(spec.minRange??0));
+    const valid=(solution?.valid??true)&&(!aimAt||distance(unit,aimAt)>=(spec.minRange??0));
     return{aimAt,solution,target,valid,shot:{arcHeight,forward,to:{x:muzzle.x+forward.x/flat*horizontal,z:muzzle.z+forward.z/flat*horizontal}}};
   }
   function manualAim(unit,input,dt){
@@ -356,7 +357,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const yaw=solution?.yaw??militaryAngle(input.aimYaw-unit.heading),elevation=solution?.elevation??requestedElevation;
     unit.aimYaw=militaryTurn(unit.aimYaw,clamp(yaw,-weapon.yawLimit,weapon.yawLimit),weapon.yawRate*dt);
     unit.elevation=militaryApproach(unit.elevation,clamp(elevation,weapon.minElevation,weapon.maxElevation),weapon.elevationRate*dt);
-    if(solution?.valid===false||outsideArtilleryRange(unit,input)||aimAt&&distance(unit,aimAt)<(unitRules[unit.kind].minRange??0)){unit.triggerQueuedUntil=0;return;}
+    if(solution?.valid===false||aimAt&&distance(unit,aimAt)<(unitRules[unit.kind].minRange??0)){unit.triggerQueuedUntil=0;return;}
     if(!trigger||elapsed+1e-8<unit.nextShotAt||Math.abs(militaryAngle(yaw-unit.aimYaw))>weapon.tolerance||Math.abs(elevation-unit.elevation)>weapon.tolerance)return;
     const plan=manualShot(unit,input,{spread:true});if(plan.valid)shoot(unit,plan.target,plan.shot,true);else unit.triggerQueuedUntil=0;
   }
@@ -494,7 +495,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     // Derive the centreline from both fixed guns, which also respects pitch/roll.
     const other=getMilitaryForward({...unit,shotSequence:1}),norm=Math.hypot(forward.x+other.x,forward.y+other.y,forward.z+other.z);
     central.x=(forward.x+other.x)/norm;central.y=(forward.y+other.y)/norm;central.z=(forward.z+other.z)/norm;
-    const range=unitRules.helicopter.range,localCenter=getMilitaryMuzzle({...unit,x:0,y:0,z:0,shotSequence:0}),opposite=getMilitaryMuzzle({...unit,x:0,y:0,z:0,shotSequence:1});
+    const range=spec.range,localCenter=getMilitaryMuzzle({...unit,x:0,y:0,z:0,shotSequence:0}),opposite=getMilitaryMuzzle({...unit,x:0,y:0,z:0,shotSequence:1});
     const localTo={x:(localCenter.x+opposite.x)*.5+central.x*range,y:(localCenter.y+opposite.y)*.5+central.y*range,z:(localCenter.z+opposite.z)*.5+central.z*range};
     for(let i=0;i<2;i++){
       const localFrom=i?opposite:localCenter,path={localFrom:{...localFrom},localTo:{...localTo},from:chartPoint(unit,localFrom),to:chartPoint(unit,localTo),forward:{...central},arcHeight:0,duration:range/spec.speed,helixPhase:i*Math.PI,helixRadius:spec.radius,helixTurns:spec.turns};

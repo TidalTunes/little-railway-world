@@ -4,6 +4,8 @@ import {createMilitarySimulation,MILITARY_RULES} from '../src/military-simulatio
 import {MILITARY_ABILITIES,MILITARY_CONTROL_BONUS,militaryProjectileLocalPoint} from '../src/military-abilities.js';
 import {ARTILLERY_BALLISTICS,solveArtilleryFlight} from '../src/military-kinematics.js';
 import {surfaceDistance} from '../src/world-surface.js';
+import {Group} from 'three';
+import {createMilitaryEffects} from '../src/military-effects.js';
 
 const near=(a,b,tolerance=1e-7)=>assert.ok(Math.abs(a-b)<tolerance,`${a} != ${b}`);
 function fixture(kind='soldier',{targets=[],placements=[],surfaceAt=()=>({type:'ground',height:0}),surface,human=true}={}){
@@ -107,17 +109,40 @@ test('helix missiles stop on cover before hitting units behind it',()=>{
   const impacts=sim.drainEvents().filter(e=>e.type==='impact'&&e.ability==='helix');assert.equal(impacts.length,2);assert.ok(impacts.every(e=>e.position.z<15&&e.time<shots[0].duration&&e.terminal&&e.flightProgress>0&&e.flightProgress<1));near(sim.units.find(u=>u.id==='enemy').hp,28);sim.dispose();
 });
 
+test('helix rockets reach 240 units independently of machine guns and recharge in five seconds',()=>{
+  const {sim}=fixture('helicopter');assert.equal(MILITARY_RULES.helicopter.range,75);assert.equal(MILITARY_ABILITIES.helicopter.range,240);assert.equal(sim.activateAbility('a').ok,true);
+  const shots=sim.drainEvents().filter(e=>e.type==='shot');assert.equal(shots.length,2);
+  for(const shot of shots){near(shot.duration,240/45);assert.ok(Math.hypot(shot.localTo.x-shot.localFrom.x,shot.localTo.y-shot.localFrom.y,shot.localTo.z-shot.localFrom.z)>239.9);}
+  tick(sim,4.95);assert.equal(sim.abilityState('a').ready,false);assert.equal(sim.activateAbility('a').code,'ability-cooldown');tick(sim,.05);assert.equal(sim.abilityState('a').ready,true);assert.equal(sim.activateAbility('a').ok,true);
+  // Both volleys can coexist briefly: cooldown does not cancel flying rockets.
+  assert.equal(sim.stats.projectiles,4);sim.dispose();
+});
+
+test('long-range helix sweeps hit distant thin cover without passing through',()=>{
+  const wall={kind:'house',buildingType:'wall',x:0,z:190,y:0,width:20,depth:.15,height:12},{sim}=fixture('helicopter',{placements:[wall]});sim.activateAbility('a');sim.drainEvents();tick(sim,4.5);
+  const impacts=sim.drainEvents().filter(e=>e.type==='impact'&&e.ability==='helix');assert.equal(impacts.length,2);assert.ok(impacts.every(e=>e.position.z>189&&e.position.z<190&&e.terminal&&e.flightProgress>.7&&e.flightProgress<1));assert.equal(sim.stats.projectiles,0);sim.dispose();
+});
+
+test('long helix flights fit bounded trail effects and expire without rejected visuals',()=>{
+  const {sim}=fixture('helicopter'),effects=createMilitaryEffects(new Group(),{maxProjectiles:4,maxParticles:128,maxMarks:16});sim.activateAbility('a');
+  try{
+    for(const shot of sim.drainEvents().filter(e=>e.type==='shot'))assert.equal(effects.fire({...shot,kind:shot.projectile,from:shot.localFrom,to:shot.localTo}).ok,true);
+    for(let i=0;i<110;i++){effects.update(.05);const stats=effects.stats;assert.ok(stats.particles<=128);assert.ok(stats.marks<=16);assert.ok(stats.projectiles<=2);}
+    assert.equal(effects.stats.projectiles,0);assert.equal(effects.stats.rejected,0);
+  }finally{effects.dispose();sim.dispose();}
+});
+
 test('helix rockets retain finite physical paths through globe seams and poles',()=>{
   const surface={type:'sphere',radius:100,complete:true,origin:{longitude:0,latitude:0},projection:{type:'equirectangular',radius:100,centralLongitude:0,centralLatitude:0}};
   for(const pose of [{x:313,z:0,heading:Math.PI/2},{x:0,z:150,heading:0}]){
     const {sim,unit,world}=fixture('helicopter',{surface});Object.assign(unit,pose);sim.activateAbility('a');const shots=sim.drainEvents().filter(e=>e.type==='shot');assert.equal(shots.length,2);
     for(const shot of shots){assert.ok(Object.values(shot.from).every(Number.isFinite));assert.ok(Object.values(shot.to).every(Number.isFinite));assert.ok(surfaceDistance(world,shot.from,shot.to)>50);}
-    sim.release('a');tick(sim,2,null);const impacts=sim.drainEvents().filter(e=>e.type==='impact'&&e.projectile==='helix');assert.equal(impacts.length,2);assert.ok(impacts.every(e=>Object.values(e.position).every(Number.isFinite)&&e.flightProgress>0&&e.flightProgress<=1));assert.equal(sim.stats.projectiles,0);sim.dispose();
+    sim.release('a');tick(sim,5.4,null);const impacts=sim.drainEvents().filter(e=>e.type==='impact'&&e.projectile==='helix');assert.equal(impacts.length,2);assert.ok(impacts.every(e=>Object.values(e.position).every(Number.isFinite)&&e.flightProgress>0&&e.flightProgress<=1));assert.equal(sim.stats.projectiles,0);sim.dispose();
   }
 });
 
 test('released helicopters leave both launched rockets alive until impact without queued drops',()=>{
-  const {sim}=fixture('helicopter');sim.activateAbility('a');assert.equal(sim.stats.projectiles,2);assert.equal(sim.stats.pendingProjectiles,0);sim.release('a');tick(sim,2,null);
+  const {sim}=fixture('helicopter');sim.activateAbility('a');assert.equal(sim.stats.projectiles,2);assert.equal(sim.stats.pendingProjectiles,0);sim.release('a');tick(sim,5.4,null);
   const events=sim.drainEvents();assert.equal(events.filter(e=>e.type==='shot'&&e.projectile==='helix').length,2);assert.equal(events.filter(e=>e.type==='impact'&&e.projectile==='helix').length,2);assert.equal(sim.stats.projectiles,0);sim.dispose();
 });
 

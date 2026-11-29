@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMilitarySimulation,MILITARY_RULES} from '../src/military-simulation.js';
 import {getMilitaryForward,getMilitaryMuzzle,MILITARY_WEAPONS,ARTILLERY_BALLISTICS,solveArtilleryFlight,militaryAngle} from '../src/military-kinematics.js';
+import {surfaceDistance,surfaceOffset} from '../src/world-surface.js';
 
 function fixture(units=[],{placements=[],surfaceAt=()=>({type:'ground',height:0}),surface}={}){
   const player={id:'teal',teamId:'teal',spawn:{x:-30,z:-30,heading:0}},world={seed:'training-test',surface,players:[player,{id:'coral',teamId:'coral'}],gameplay:{match:{localPlayerId:'teal',players:[player]},training:{units,respawnSeconds:3}}};
@@ -186,10 +187,23 @@ test('artillery preview is read-only and matches the fired curved path and splas
   assert.equal(shot.arcHeight,preview.arcHeight);assert.equal(shot.duration,preview.duration);assert.equal(f.sim.aimPreview('missing'),null);f.sim.dispose();
 });
 
-test('artillery preview marks its blind radius and out-of-range aim invalid while showing the range edge',()=>{
+test('artillery rejects its blind radius but fires at the range edge for an outside click',()=>{
   const f=fixture([at('artillery')]);f.sim.possess('teal','artillery');
   f.sim.setDirectControl('teal',{aimAt:{x:0,y:0,z:1},aimYaw:0});assert.equal(f.sim.aimPreview('teal').valid,false);
-  const point={x:0,y:0,z:190};tick(f.sim,5,()=>aim(f.sim,point));const preview=f.sim.aimPreview('teal');assert.equal(preview.valid,false);assert.equal(preview.range,80);assert.equal(preview.minRange,10);assert.ok(Math.abs(preview.aimAt.z-80)<.01);assert.ok(Math.abs(preview.to.z-80)<.01);f.sim.drainEvents();tick(f.sim,1,()=>aim(f.sim,point,{fire:true}));assert.equal(f.sim.drainEvents().filter(e=>e.type==='shot').length,0);f.sim.dispose();
+  const point={x:0,y:0,z:190};tick(f.sim,5,()=>aim(f.sim,point));const preview=f.sim.aimPreview('teal');assert.equal(preview.valid,true);assert.equal(preview.range,80);assert.equal(preview.minRange,10);assert.ok(Math.abs(preview.aimAt.z-80)<.01);assert.ok(Math.abs(preview.to.z-80)<.01);f.sim.drainEvents();tick(f.sim,.05,()=>aim(f.sim,point,{fire:true}));const shots=f.sim.drainEvents().filter(e=>e.type==='shot');assert.equal(shots.length,1);assert.ok(Math.abs(shots[0].to.z-preview.to.z)<.01);assert.ok(Math.abs(shots[0].arcHeight-preview.arcHeight)<.01);f.sim.dispose();
+});
+
+for(const spherical of [false,true])test(`artillery clamps a single distant click to terrain at physical maximum range on ${spherical?'globe':'flat ground'}`,()=>{
+  const surface=spherical?{type:'sphere',radius:1600,complete:true,origin:{longitude:0,latitude:0},projection:{type:'equirectangular',radius:1600,centralLongitude:0,centralLatitude:0}}:undefined;
+  const world={surface},f=fixture([at('artillery')],{surface,surfaceAt:(x,z)=>({type:'ground',height:Math.hypot(x,z)>70?2:0})});
+  try{
+    const unit=f.sim.units.find(u=>u.id==='artillery');f.sim.possess('teal',unit.id);
+    const point={...surfaceOffset(world,unit.x,unit.z,140,210),y:35};tick(f.sim,5,()=>aim(f.sim,point));
+    const preview=f.sim.aimPreview('teal');assert.equal(preview.valid,true);assert.ok(Math.abs(surfaceDistance(world,unit,preview.aimAt)-80)<1e-6);assert.equal(preview.aimAt.y,2);
+    f.sim.drainEvents();aim(f.sim,point,{fire:true});aim(f.sim,point,{fire:false});tick(f.sim,.1);
+    const shots=f.sim.drainEvents().filter(event=>event.type==='shot');assert.equal(shots.length,1,'a brief click remains latched after clamping');
+    assert.ok(surfaceDistance(world,shots[0].to,preview.to)<.03);assert.ok(Math.abs(shots[0].to.y-preview.to.y)<.03);
+  }finally{f.sim.dispose();}
 });
 
 test('fixed twin gun kinematics ignore legacy weapon articulation and use static twenty-five-unit convergence',()=>{

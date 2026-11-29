@@ -4,7 +4,7 @@ export const MILITARY_ABILITIES=Object.freeze({
   soldier:Object.freeze({name:'Rapid fire',description:'Double-rate, steadier fire for 5 seconds.',cooldown:15,duration:5,attackRate:2,spreadMultiplier:.3}),
   tank:Object.freeze({name:'Ram Rush',description:'Charge forward with half incoming damage. Steer into enemy vehicles to ram them.',cooldown:16,duration:3,speedMultiplier:2.4,damageMultiplier:.5,attack:8,shove:1.4}),
   artillery:Object.freeze({name:'Barrage',description:'Your next shot fires a ten-shell bombardment.',cooldown:25,rounds:10,radius:7,launchInterval:.12}),
-  helicopter:Object.freeze({name:'Helix rockets',description:'Launch a pair of explosive rockets that spiral along your aim.',cooldown:18,rounds:2,speed:45,attack:7,splash:5,radius:.6,turns:3}),
+  helicopter:Object.freeze({name:'Helix rockets',description:'Launch a pair of long-range explosive rockets that spiral along your aim.',cooldown:5,range:240,rounds:2,speed:45,attack:7,splash:5,radius:.6,turns:3}),
 });
 export const MILITARY_CONTROL_BONUS=Object.freeze({health:3,speed:1.5});
 export function militaryProjectileLocalPoint(path,t,out={}){
