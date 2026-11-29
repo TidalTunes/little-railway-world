@@ -495,10 +495,12 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     // Derive the centreline from both fixed guns, which also respects pitch/roll.
     const other=getMilitaryForward({...unit,shotSequence:1}),norm=Math.hypot(forward.x+other.x,forward.y+other.y,forward.z+other.z);
     central.x=(forward.x+other.x)/norm;central.y=(forward.y+other.y)/norm;central.z=(forward.z+other.z)/norm;
-    const range=spec.range,localCenter=getMilitaryMuzzle({...unit,x:0,y:0,z:0,shotSequence:0}),opposite=getMilitaryMuzzle({...unit,x:0,y:0,z:0,shotSequence:1});
+    const range=spec.range,duration=range/spec.speed,localCenter=getMilitaryMuzzle({...unit,x:0,y:0,z:0,shotSequence:0}),opposite=getMilitaryMuzzle({...unit,x:0,y:0,z:0,shotSequence:1});
     const localTo={x:(localCenter.x+opposite.x)*.5+central.x*range,y:(localCenter.y+opposite.y)*.5+central.y*range,z:(localCenter.z+opposite.z)*.5+central.z*range};
     for(let i=0;i<2;i++){
-      const localFrom=i?opposite:localCenter,path={localFrom:{...localFrom},localTo:{...localTo},from:chartPoint(unit,localFrom),to:chartPoint(unit,localTo),forward:{...central},arcHeight:0,duration:range/spec.speed,helixPhase:i*Math.PI,helixRadius:spec.radius,helixTurns:spec.turns};
+      // Keep corkscrew speed constant when flight distance changes. Both the
+      // collision sweep and trail renderer consume this same trajectory.
+      const localFrom=i?opposite:localCenter,path={localFrom:{...localFrom},localTo:{...localTo},from:chartPoint(unit,localFrom),to:chartPoint(unit,localTo),forward:{...central},arcHeight:0,duration,helixPhase:i*Math.PI,helixRadius:spec.radius,helixTurns:duration*spec.turnsPerSecond};
       enqueueShot(unit,path,{ability:'helix',projectile:'helix',attack:spec.attack,splash:spec.splash,progressive:true});
     }
     unit.lastShotAt=elapsed;

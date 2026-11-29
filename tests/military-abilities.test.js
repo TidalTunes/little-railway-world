@@ -118,6 +118,26 @@ test('helix rockets reach 240 units independently of machine guns and recharge i
   assert.equal(sim.stats.projectiles,4);sim.dispose();
 });
 
+test('long-range rockets retain the original fast corkscrew throughout their flight',()=>{
+  const {sim,unit}=fixture('helicopter');unit.pitch=.12;assert.equal(sim.activateAbility('a').ok,true);
+  const shots=sim.drainEvents().filter(e=>e.type==='shot');assert.equal(shots.length,2);
+  for(const shot of shots){
+    near(shot.helixTurns/shot.duration,1.8);
+    const a=shot.localFrom,b=shot.localTo,dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,length=Math.hypot(dx,dy,dz),flat=Math.hypot(dx,dz),rx=dz/flat,rz=-dx/flat;
+    const ux=dy/length*rz,uy=(dz*rx-dx*rz)/length,uz=-dy/length*rx;
+    let previous;
+    // Measure rotation from actual trajectory positions, including late in
+    // the extended flight, rather than just checking launch metadata.
+    for(let seconds=.125;seconds<shot.duration-.1;seconds+=.25){
+      const t=seconds/shot.duration,p=militaryProjectileLocalPoint(shot,t),x=p.x-a.x-dx*t,y=p.y-a.y-dy*t,z=p.z-a.z-dz*t;
+      const angle=Math.atan2(x*ux+y*uy+z*uz,x*rx+z*rz);
+      if(previous!==undefined)near(Math.atan2(Math.sin(angle-previous),Math.cos(angle-previous)),1.8*Math.PI*2*.25);
+      previous=angle;
+    }
+  }
+  sim.dispose();
+});
+
 test('long-range helix sweeps hit distant thin cover without passing through',()=>{
   const wall={kind:'house',buildingType:'wall',x:0,z:190,y:0,width:20,depth:.15,height:12},{sim}=fixture('helicopter',{placements:[wall]});sim.activateAbility('a');sim.drainEvents();tick(sim,4.5);
   const impacts=sim.drainEvents().filter(e=>e.type==='impact'&&e.ability==='helix');assert.equal(impacts.length,2);assert.ok(impacts.every(e=>e.position.z>189&&e.position.z<190&&e.terminal&&e.flightProgress>.7&&e.flightProgress<1));assert.equal(sim.stats.projectiles,0);sim.dispose();

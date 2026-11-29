@@ -47,14 +47,14 @@ test('the same stable combat units drive colored rigs, health, selection and hom
   const{art,camera}=fixture(t),units=[unit('s'),unit('t','tank',{x:3,shielded:true,hp:6}),unit('a','artillery',{x:-3,ownerId:'coral',team:enemy}),unit('h','helicopter',{z:-4,y:5})];
   const simulation={units,membershipRevision:1,spawnZones:zones};
   art.update(.1,{simulation,camera,mapBlend:.5,selectedIds:new Set(['s','t'])});
-  assert.equal(art.stats.units,4);assert.equal(art.stats.visible,4);assert.equal(art.stats.healthBars,4);assert.equal(art.stats.selected,2);assert.equal(art.stats.protected,1);assert.equal(art.stats.spawnZones,1);
+  assert.equal(art.stats.units,4);assert.equal(art.stats.visible,4);assert.equal(art.stats.healthBars,1);assert.equal(art.stats.selected,2);assert.equal(art.stats.protected,1);assert.equal(art.stats.spawnZones,1);
   assert.equal(art.root.getObjectByName('military-spawn-zone').children.length,3,'one home has a faint annulus and two boundaries');
   assert.equal(art.mapRoot.getObjectByName('military-map-helicopter').count,1);assert.equal(matrixPosition(art.mapRoot.getObjectByName('military-map-helicopter')).y,Math.fround(.8));
   const health=art.root.getObjectByName('military-health-detail'),background=art.root.getObjectByName('military-health-back-detail'),a=new THREE.Matrix4(),b=new THREE.Matrix4();
-  health.getMatrixAt(1,a);background.getMatrixAt(1,b);assert.ok(new THREE.Vector3().setFromMatrixScale(a).x<new THREE.Vector3().setFromMatrixScale(b).x*.51,'half-health fill is anchored within the full backplate');
+  health.getMatrixAt(0,a);background.getMatrixAt(0,b);assert.ok(new THREE.Vector3().setFromMatrixScale(a).x<new THREE.Vector3().setFromMatrixScale(b).x*.51,'half-health fill is anchored within the full backplate');
   const artillery=art.mapRoot.getObjectByName('military-map-artillery'),tint=new THREE.Color();artillery.getColorAt(0,tint);
   assert.ok(tint.toArray().every((v,i)=>Math.abs(v-militaryColors(enemy).body.toArray()[i])<1e-6));
-  art.update(.1,{simulation,camera,mapBlend:1,selectedIds:['s']});assert.equal(art.root.visible,false);assert.equal(art.mapRoot.visible,true);assert.equal(art.stats.healthBars,4);
+  art.update(.1,{simulation,camera,mapBlend:1,selectedIds:['s']});assert.equal(art.root.visible,false);assert.equal(art.mapRoot.visible,true);assert.equal(art.stats.healthBars,1);
 });
 
 test('idle armies keep GPU buffers stable and moved poses do not rebuild the shared rigs',t=>{
@@ -94,7 +94,7 @@ test('20 Hz movement is smoothly presented without altering simulation positions
 });
 
 test('health billboards keep their screen proportions while the world flattens toward map view',t=>{
-  const{art,parent,camera}=fixture(t),simulation={units:[unit('t','tank')],membershipRevision:1,spawnZones:zones};
+  const{art,parent,camera}=fixture(t),simulation={units:[unit('t','tank',{hp:6})],membershipRevision:1,spawnZones:zones};
   art.update(.1,{simulation,camera,mapBlend:.5});const health=art.root.getObjectByName('military-health-back-detail'),a=new THREE.Matrix4(),b=new THREE.Matrix4();health.getMatrixAt(0,a);a.premultiply(art.root.matrixWorld);
   parent.scale.y=.2;art.update(.1,{simulation,camera,mapBlend:.5});health.getMatrixAt(0,b);b.premultiply(art.root.matrixWorld);
   const sa=new THREE.Vector3().setFromMatrixScale(a),sb=new THREE.Vector3().setFromMatrixScale(b);
@@ -103,7 +103,7 @@ test('health billboards keep their screen proportions while the world flattens t
 });
 
 test('ground-view health and shields respect nearby range and terrain occlusion',t=>{
-  const{art,camera}=fixture(t),simulation={units:[unit('near','tank',{shielded:true}),unit('far','tank',{x:170,shielded:true})],membershipRevision:1,spawnZones:zones};
+  const{art,camera}=fixture(t),simulation={units:[unit('near','tank',{shielded:true,hp:6}),unit('far','tank',{x:170,shielded:true,hp:6})],membershipRevision:1,spawnZones:zones};
   camera.left=-200;camera.right=200;camera.updateProjectionMatrix();
   art.update(.1,{simulation,camera,walkingWeight:1});assert.equal(art.stats.healthBars,1);assert.equal(art.stats.protected,2,'range only hides the badge, not city protection rings');assert.equal(art.root.getObjectByName('military-health-detail').material.depthTest,true);
   art.update(.1,{simulation,camera,walkingWeight:0});assert.equal(art.stats.healthBars,1,'distant bars stay hidden in the wider overhead range');assert.equal(art.root.getObjectByName('military-health-detail').material.depthTest,false);
@@ -231,12 +231,12 @@ test('globe helicopter flashes follow the smoothed fixed muzzle without moving t
 });
 
 
-test('infantry have health bars while only the locally possessed unit hides its overhead health',t=>{
+test('damaged infantry have health bars while the locally possessed unit hides its overhead health',t=>{
   const{art,camera}=fixture(t),units=[
-    unit('local','soldier',{controlledBy:'teal',shielded:true}),
+    unit('local','soldier',{controlledBy:'teal',shielded:true,hp:6}),
     unit('own','soldier',{x:3,hp:4,maxHp:8}),
-    unit('remote','soldier',{x:-3,ownerId:'coral',team:enemy,controlledBy:'coral'}),
-    unit('tank','tank',{z:3}),
+    unit('remote','soldier',{x:-3,ownerId:'coral',team:enemy,controlledBy:'coral',hp:6}),
+    unit('tank','tank',{z:3,hp:6}),
   ],simulation={units,membershipRevision:1};
   const update=()=>art.update(.016,{simulation,camera,mapBlend:.5,walkingWeight:1,ownerId:'teal'});
   update();
@@ -250,7 +250,30 @@ test('infantry have health bars while only the locally possessed unit hides its 
   assert.equal(art.stats.healthBars,3,'changing possession without membership changes updates immediately');
   const back=art.root.getObjectByName('military-health-back-detail');assert.equal(back.count,3);
   assert.ok(matrixPosition(back,2).x<0,'the remote player keeps an overhead bar when the local player possesses a vehicle');
-  units[3].controlledBy=null;update();assert.equal(art.stats.healthBars,4,'all units show health when none is locally controlled');
+  units[3].controlledBy=null;update();assert.equal(art.stats.healthBars,4,'all damaged units show health when none is locally controlled');
+});
+
+test('full-health units omit overhead bars and damage or healing updates both layers immediately',t=>{
+  const{art,camera}=fixture(t),units=['soldier','tank','artillery','helicopter'].map((kind,i)=>unit(kind,kind,{x:(i-1.5)*3,shielded:i===0,ownerId:i%2?'coral':'teal'})),simulation={units,membershipRevision:1};
+  const update=()=>art.update(0,{simulation,camera,mapBlend:.5,selectedIds:['soldier']});
+  const check=count=>{
+    assert.equal(art.stats.healthBars,count);
+    for(const[group,suffix]of[[art.root,'detail'],[art.mapRoot,'map']]){
+      for(const part of['health','health-back']){
+        const mesh=group.getObjectByName(`military-${part}-${suffix}`);assert.equal(mesh.count,count);assert.equal(mesh.visible,count>0);
+      }
+      assert.equal(group.getObjectByName(`military-shield-${suffix}`).count,1,'full health does not hide protection');
+      assert.equal(group.getObjectByName(`military-selection-${suffix}`).count,1,'selection stays independent of health');
+    }
+  };
+  update();check(0);
+  for(const unit of units)assert.equal(art.mapRoot.getObjectByName(`military-map-${unit.kind}`).count,1,'full-health units retain map markers');
+  for(const unit of units)unit.hp-=1;
+  update();check(4);
+  for(const unit of units)unit.hp=unit.maxHp;
+  update();check(0);
+  units[0].maxHp*=3;update();check(1);
+  units[0].hp=units[0].maxHp;update();check(0);
 });
 
 
@@ -300,13 +323,13 @@ test('rapid battle respawns reuse unit IDs without retaining stale death rigs or
 });
 
 test('friendly health is green and enemy health is red using live alliances in both layers',t=>{
-  const{art,camera}=fixture(t),units=[unit('friend','soldier',{x:-3,ownerId:'other-player',hp:1}),unit('foe','tank',{x:3,ownerId:'coral',hp:12}),unit('self','soldier',{controlledBy:'teal'})];
+  const{art,camera}=fixture(t),units=[unit('friend','soldier',{x:-3,ownerId:'other-player',hp:1}),unit('foe','tank',{x:3,ownerId:'coral',hp:11}),unit('self','soldier',{controlledBy:'teal'})];
   const calls=[],simulation={units,membershipRevision:1,allied(a,b){calls.push([a,b]);return b!=='coral';}};
   art.update(0,{simulation,camera,mapBlend:.5});const green=new THREE.Color('#69db85'),red=new THREE.Color('#f06a62'),actual=new THREE.Color();
   for(const [group,suffix]of [[art.root,'detail'],[art.mapRoot,'map']]){
     const bars=group.getObjectByName(`military-health-${suffix}`);assert.equal(bars.count,2,'controlled unit still has no overhead bar');
     bars.getColorAt(0,actual);assert.ok(actual.toArray().every((v,i)=>Math.abs(v-green.toArray()[i])<1e-6),'critically wounded teammate remains green');
-    bars.getColorAt(1,actual);assert.ok(actual.toArray().every((v,i)=>Math.abs(v-red.toArray()[i])<1e-6),'full-health enemy remains red');
+    bars.getColorAt(1,actual);assert.ok(actual.toArray().every((v,i)=>Math.abs(v-red.toArray()[i])<1e-6),'slightly damaged enemy remains red');
   }
   assert.deepEqual(calls,[['teal','other-player'],['teal','coral'],['teal','teal']]);
   simulation.allied=()=>true;art.update(0,{simulation,camera,mapBlend:.5});art.root.getObjectByName('military-health-detail').getColorAt(1,actual);
@@ -317,7 +340,7 @@ test('health colors fall back to world team membership instead of distinct playe
   const sharedWorld={players:[{id:'me',teamId:'blue'},{id:'ally',teamId:'blue'},{id:'enemy',teamId:'red'}],gameplay:{ownerId:'me'}};
   const art=createMilitaryWorldArt(new THREE.Group(),new THREE.Group(),sharedWorld,{capacity:4});t.after(()=>art.dispose());
   const camera=new THREE.OrthographicCamera(-18,18,18,-18,.1,200);camera.position.set(0,30,25);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
-  art.update(0,{camera,simulation:{units:[unit('a','soldier',{ownerId:'ally',x:-2}),unit('b','soldier',{ownerId:'enemy',x:2})],membershipRevision:1}});
+  art.update(0,{camera,simulation:{units:[unit('a','soldier',{ownerId:'ally',x:-2,hp:6}),unit('b','soldier',{ownerId:'enemy',x:2,hp:6})],membershipRevision:1}});
   const bars=art.root.getObjectByName('military-health-detail'),a=new THREE.Color(),b=new THREE.Color();bars.getColorAt(0,a);bars.getColorAt(1,b);
   assert.ok(a.g>a.r&&a.g>a.b);assert.ok(b.r>b.g&&b.r>b.b);
 });
@@ -354,7 +377,7 @@ test('Ram Rush dust follows the moving tank and stops after the ability expires'
 });
 
 test('nearby health fades in alpha, keeps its geometry and colors, and does not hide selection rings',t=>{
-  const{art,camera}=fixture(t),units=[unit('self','soldier',{controlledBy:'teal'}),unit('near','tank',{x:40}),unit('fade','tank',{x:47.5,ownerId:'coral',hp:6,shielded:true}),unit('far','tank',{x:55,shielded:true}),unit('high','helicopter',{x:0,y:55})];
+  const{art,camera}=fixture(t),units=[unit('self','soldier',{controlledBy:'teal',hp:6}),unit('near','tank',{x:40,hp:6}),unit('fade','tank',{x:47.5,ownerId:'coral',hp:6,shielded:true}),unit('far','tank',{x:55,shielded:true,hp:6}),unit('high','helicopter',{x:0,y:55,hp:6})];
   camera.left=camera.bottom=-100;camera.right=camera.top=100;camera.updateProjectionMatrix();
   const simulation={units,membershipRevision:1};art.update(0,{simulation,camera,walkingWeight:1,selectedIds:['far']});
   const fill=art.root.getObjectByName('military-health-detail'),back=art.root.getObjectByName('military-health-back-detail'),badge=art.root.getObjectByName('military-shield-detail');
@@ -373,7 +396,7 @@ test('nearby health fades in alpha, keeps its geometry and colors, and does not 
 });
 
 test('strategy health uses a wider focus radius and matches fade through both rendered layers',t=>{
-  const{art,camera}=fixture(t),units=[unit('near','tank',{x:100}),unit('fade','tank',{x:120}),unit('far','tank',{x:140})],simulation={units,membershipRevision:1};
+  const{art,camera}=fixture(t),units=[unit('near','tank',{x:100,hp:6}),unit('fade','tank',{x:120,hp:6}),unit('far','tank',{x:140,hp:6})],simulation={units,membershipRevision:1};
   camera.left=-160;camera.right=160;camera.top=160;camera.bottom=-160;camera.updateProjectionMatrix();
   const focus={x:0,y:0,z:0};art.update(0,{simulation,camera,focus,mapBlend:.5});
   for(const[root,suffix]of[[art.root,'detail'],[art.mapRoot,'map']]){
@@ -389,7 +412,7 @@ test('health range is physical across globe seams and transformed scene parents'
   const parent=new THREE.Group(),mapParent=new THREE.Group();parent.position.set(450,-220,310);parent.rotation.set(.3,.4,-.2);mapParent.copy(parent,false);
   const art=createMilitaryWorldArt(parent,mapParent,globe,{capacity:8});t.after(()=>art.dispose());
   const focus={x:Math.PI*1600-2,y:0,z:-1800},middle=surfaceOffset(globe,focus.x,focus.z,47.5,0),far=surfaceOffset(globe,focus.x,focus.z,60,0);
-  const units=[unit('self','soldier',{...focus,controlledBy:'teal'}),unit('middle','tank',{...middle}),unit('far','tank',{...far})],simulation={units,membershipRevision:1};
+  const units=[unit('self','soldier',{...focus,controlledBy:'teal',hp:6}),unit('middle','tank',{...middle,hp:6}),unit('far','tank',{...far,hp:6})],simulation={units,membershipRevision:1};
   parent.updateMatrixWorld(true);const origin=surfacePoint(globe,focus.x,0,focus.z).applyMatrix4(parent.matrixWorld),frame=surfaceFrame(globe,focus.x,focus.z),camera=new THREE.OrthographicCamera(-100,100,100,-100,.1,300);
   camera.up.set(0,1,0).transformDirection(frame).transformDirection(parent.matrixWorld);camera.position.copy(new THREE.Vector3(0,65,65).transformDirection(frame).transformDirection(parent.matrixWorld).multiplyScalar(100)).add(origin);camera.lookAt(origin);camera.updateMatrixWorld(true);
   art.update(0,{simulation,camera,walkingWeight:1,focus});

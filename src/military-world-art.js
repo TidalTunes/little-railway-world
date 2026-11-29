@@ -193,9 +193,9 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
     const radius=Math.max(SIZE[unit.kind]??1,map?pixel*8:0);
     if(selected){position.set(unit.x,ground,unit.z);size.set(radius,1,radius);write(layer.selection,position,IDENTITY,size,WHITE);if(!map)selectedCount++;}
     if(unit.shielded){position.set(unit.x,ground+.006,unit.z);size.set(radius+.22,1,radius+.22);write(layer.protection,position,IDENTITY,size,SHIELD);if(!map)shieldCount++;}
-    // Every unit has readable world health. The locally possessed unit already
-    // has a HUD health readout, so only its overhead bar is suppressed.
-    const health=!(ownerId!=null&&unit.source.controlledBy===ownerId),barWidth=health?(unit.kind==='soldier'?(map?22:25):(map?29:32)):0,barHeight=4;
+    // Overhead bars call attention to damage. The locally possessed unit
+    // already has a HUD health readout; protection badges stay independent.
+    const health=unit.hp<unit.maxHp&&!(ownerId!=null&&unit.source.controlledBy===ownerId),barWidth=health?(unit.kind==='soldier'?(map?22:25):(map?29:32)):0,barHeight=4;
     if(healthOpacity<=0||!health&&!unit.shielded)return;
     const y=map?.8:unit.y+HEIGHT[unit.kind];surfacePoint(world,unit.x,y,unit.z,position).applyMatrix4(layerRoot.matrixWorld);
     position.addScaledVector(cameraUp,pixel*(map?12:8));
