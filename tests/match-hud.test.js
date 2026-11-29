@@ -91,10 +91,10 @@ test('ability control shows ready, active, armed and cooling states without open
   }finally{hud.dispose();}
 });
 
-test('timed vehicle abilities drain the active meter before refilling their cooldown',()=>{
+test('timed abilities drain the active meter before refilling their cooldown',()=>{
   const {hud,nodes}=fixture(true);
   try{
-    for(const [kind,name,duration,cooldown] of [['tank','Ram Rush',3,16],['helicopter','Bombing Run',4,20]]){
+    for(const [kind,name,duration,cooldown] of [['soldier','Rapid fire',5,15],['tank','Ram Rush',3,16]]){
       hud.update(.016,{...state,unit:{...soldier,kind},ability:{kind,name,enabled:true,ready:false,armed:false,duration,cooldown,remaining:cooldown-duration/2,activeRemaining:duration/2}});
       assert.equal(nodes['ability-name'].textContent,name);assert.equal(nodes.ability.dataset.state,'active');
       assert.equal(nodes['ability-progress'].style.transform,'scaleX(0.5)');

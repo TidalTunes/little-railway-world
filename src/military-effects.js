@@ -230,6 +230,9 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     shot.localFrom??={};shot.localTo??={};Object.assign(shot.localFrom,from);Object.assign(shot.localTo,to);
     shot.projectileId=input.projectileId??null;shot.terminalAt=Infinity;
     shot.arcHeight=shot.height;shot.helixPhase=input.helixPhase??0;shot.helixRadius=kind==='helix'?(input.helixRadius??.6):0;shot.helixTurns=input.helixTurns??3;
+    // Sample enough points to preserve the spiral even for a short shot, but
+    // bound each projectile's total emission work independently of frame rate.
+    shot.trailStep=kind==='helix'?shot.duration/clamp(Math.ceil(Math.max(shot.duration*32,shot.helixTurns*18)),12,192):TRAIL_STEP;
     const id=shot.serial;fired++;
     const bullet=kind==='tracer',strength=bullet?.045:kind==='arc'?.42:.29;
     if(input.muzzle!==false&&kind!=='bomb'){
@@ -240,6 +243,7 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
   }
   function impact(shot,point){
     if(shot.kind==='piercing')streak(shot,time,point);
+    if(shot.kind==='helix')helixTrail(shot,time,point);
     if(point){shot.tx=point.x;shot.ty=point.y;shot.tz=point.z;}
     impacts++;lastImpact={id:shot.serial,kind:shot.kind,surface:shot.surface,x:shot.tx,y:shot.ty,z:shot.tz,time};
     const water=shot.surface==='water',stone=shot.surface==='stone',sand=shot.surface==='sand';
@@ -277,10 +281,25 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
   }
   function trail(shot){
     if(shot.kind==='piercing'){streak(shot,time);shot.nextTrail++;return;}
+    if(shot.kind==='helix'){helixTrail(shot,time);shot.nextTrail++;return;}
     pose(shot,time);const seed=shot.serial*67+shot.nextTrail*13;
     particle({x:position.x,y:position.y,z:position.z,born:time,life:.42+noise(seed)*.2,size:.09+noise(seed+1)*.035,
       vx:(noise(seed+2)-.5)*.12,vy:.16,vz:(noise(seed+3)-.5)*.12,tint:C.rockLight,alpha:.3,mode:'smoke'});
     shot.nextTrail++;
+  }
+  function helixTrail(shot,at,endPoint){
+    const start=shot.born+(shot.nextTrail-1)*shot.trailStep;
+    if(at<=start)return;
+    pose(shot,start);streakStart.copy(position);if(endPoint)position.copy(endPoint);else pose(shot,at);
+    const endX=position.x,endY=position.y,endZ=position.z,length=position.distanceTo(streakStart);if(length<1e-7)return;
+    direction.subVectors(position,streakStart).normalize();position.add(streakStart).multiplyScalar(.5);
+    // Short connected sections keep both corkscrews readable. The bright core
+    // shrinks and cools first, leaving a wider, slower-drifting exhaust wake.
+    particle({x:position.x,y:position.y,z:position.z,born:at,life:.48,size:.065,length,dx:direction.x,dy:direction.y,dz:direction.z,tint:HOT,alpha:.94,mode:'exhaust',glow:false});
+    const seed=shot.serial*67+shot.nextTrail*13;
+    if(shot.nextTrail%2===0)particle({x:endX,y:endY,z:endZ,born:at,life:.78+noise(seed)*.16,size:.1+noise(seed+1)*.025,
+      vx:(noise(seed+2)-.5)*.08,vy:.10,vz:(noise(seed+3)-.5)*.08,tint:C.rockLight,alpha:.34,mode:'smoke'});
+    if(shot.nextTrail%4===0)particle({x:endX,y:endY,z:endZ,born:at,life:.27,size:.035,vx:-direction.x*.7,vy:-direction.y*.7-.15,vz:-direction.z*.7,tint:EMBER,alpha:.85,mode:'fire',glow:false});
   }
   function contact(input){
     if(disposed)return {ok:false,code:'disposed'};
@@ -291,13 +310,14 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     const id=++serial,amount=clamp(strength,0,3),{x,y,z}=input.position,water=surface==='water',stone=surface==='stone';contacts++;
     const tint=water?C.foam:stone?C.gravel:surface==='sand'?C.sand:C.soilLight;
     if(input.kind==='charge'){
-      // Two short trailing lines and a pair of low dust plumes communicate
-      // speed without a glowing hull or a new emitter per vehicle.
+      // Kick dust out from both actual tread edges, with a low broad wake.
+      // The same bounded contact budget serves every charging tank.
       const sn=Math.sin(heading),c=Math.cos(heading);
       for(const side of[-1,1]){
         const px=x+c*side*.95-sn*.8,pz=z-sn*side*.95-c*.8;
-        particle({x:px,y:y+.33,z:pz,life:.16,size:.026,length:.8,dx:sn,dy:0,dz:c,tint:RUSH,alpha:.55,mode:'streak',glow:false});
-        particle({x:px,y:y+.06,z:pz,vx:-sn*.7,vy:.18,vz:-c*.7,size:.18,life:.4,aspect:.65,tint,alpha:.3,heading});
+        particle({x:px,y:y+.33,z:pz,life:.18,size:.03,length:1.15,dx:sn,dy:0,dz:c,tint:RUSH,alpha:.62,mode:'streak',glow:false});
+        particle({x:px,y:y+.06,z:pz,vx:c*side*.5-sn*1.3,vy:.22,vz:-sn*side*.5-c*1.3,size:.25,life:.52,aspect:.55,tint,alpha:.37,heading});
+        particle({x:px-sn*.4,y:y+.035,z:pz-c*.4,vx:-sn*.65,vy:.08,vz:-c*.65,size:.22,life:.38,aspect:.3,tint,alpha:.23,heading});
       }
     }else if(input.kind==='ram-impact'){
       for(let i=0;i<9;i++){
@@ -387,13 +407,24 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
         position.addScaledVector(direction,.48);scale.setScalar(.05);write(lightBatch,shot,.9,RUSH);
       }
       else{const rocket=shot.kind==='rocket'||shot.kind==='helix';scale.setScalar(rocket?1.45:shot.kind==='arc'?1.2:1);write(rocket?rocketBatch:shellBatch,shot,1);}
-      if(shot.kind!=='tracer'&&shot.kind!=='piercing'&&shot.kind!=='bomb'){scale.setScalar(shot.kind==='rocket'||shot.kind==='helix'?.43:.32);write(glowBatch,shot,.5,HOT);}
+      if(shot.kind==='helix'){
+        position.addScaledVector(direction,-.42);scale.set(.085,.085,.48);write(lightBatch,shot,1,HOT);
+        scale.set(.23,.23,.65);write(glowBatch,shot,.55,FLAME);
+        // Fill the fractional interval between the last fixed trail sample and
+        // the missile; otherwise the exhaust visibly disconnects at high fps.
+        pose(shot,shot.born+(shot.nextTrail-1)*shot.trailStep);streakStart.copy(position);pose(shot,time);
+        const length=position.distanceTo(streakStart);
+        if(length>1e-7){direction.subVectors(position,streakStart).normalize();rotation.setFromUnitVectors(forward,direction);position.add(streakStart).multiplyScalar(.5);scale.set(.065,.065,length);write(streakBatch,shot,.94,HOT);}
+      }else if(shot.kind!=='tracer'&&shot.kind!=='piercing'&&shot.kind!=='bomb'){scale.setScalar(shot.kind==='rocket'?.43:.32);write(glowBatch,shot,.5,HOT);}
     }
     for(const slot of particles.slots)if(slot.active){
       const age=time-slot.born,u=clamp(age/slot.life,0,1),fade=(1-u)*(1-u);
-      if(slot.mode==='streak'){
+      if(slot.mode==='streak'||slot.mode==='exhaust'){
         position.set(slot.x,slot.y,slot.z);direction.set(slot.dx,slot.dy,slot.dz);rotation.setFromUnitVectors(forward,direction);
-        scale.set(slot.size*(1+u*.3),slot.size*(1+u*.3),slot.length);write(streakBatch,slot,slot.alpha*fade);continue;
+        const width=slot.size*(slot.mode==='exhaust'?Math.max(.15,1-u*.85):1+u*.3);
+        scale.set(width,width,slot.length);
+        if(slot.mode==='exhaust')color.copy(HOT).lerp(FLAME,Math.min(1,u*2)).lerp(EMBER,u*.45);
+        write(streakBatch,slot,slot.alpha*fade,slot.mode==='exhaust'?color:null);continue;
       }
       position.set(slot.x+slot.vx*age,Math.max(slot.y,slot.y+slot.vy*age-.5*slot.gravity*age*age),slot.z+slot.vz*age);
       rotation.setFromAxisAngle(up,slot.heading+slot.spin*age);
@@ -443,7 +474,7 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
       while(true){
         let next=null,at=Infinity,isTrail=false;
         for(const shot of projectiles.slots)if(shot.active){
-          const impactAt=Math.min(shot.born+shot.duration,shot.terminalAt),trailAt=(shot.kind==='rocket'||shot.kind==='helix'||shot.kind==='piercing')&&shot.nextTrail*TRAIL_STEP<shot.duration?shot.born+shot.nextTrail*TRAIL_STEP:Infinity;
+          const impactAt=Math.min(shot.born+shot.duration,shot.terminalAt),trailAt=(shot.kind==='rocket'||shot.kind==='helix'||shot.kind==='piercing')&&shot.nextTrail*shot.trailStep<shot.duration?shot.born+shot.nextTrail*shot.trailStep:Infinity;
           const eventAt=Math.min(impactAt,trailAt);
           if(eventAt<=end&&(eventAt<at||eventAt===at&&shot.serial<(next?.serial??Infinity))){next=shot;at=eventAt;isTrail=trailAt<impactAt;}
         }

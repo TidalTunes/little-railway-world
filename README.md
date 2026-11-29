@@ -20,10 +20,10 @@ Directly controlling a unit gives it **3× maximum health and 1.5× movement spe
 
 | Unit | E ability | Cooldown |
 | --- | --- | --- |
-| Infantry | Rapid Fire: five seconds of 1.5× fire rate and tighter spread. | 15 seconds |
-| Tank | Ram Rush: a three-second armored charge. Steer into enemy vehicles to damage and shove them; incoming damage is halved. | 16 seconds |
+| Infantry | Rapid Fire: five seconds of 2× fire rate and tighter spread. | 15 seconds |
+| Tank | Ram Rush: a three-second armored charge at 2.4× normal controlled speed, with a low rumble and subtle camera vibration. Steer into enemy vehicles to damage and shove them; incoming damage is halved. | 16 seconds |
 | Artillery | Arm a ten-shell bombardment spread over a wider area. | 25 seconds |
-| Helicopter | Bombing Run: drop eight gravity bombs over four seconds along the path you fly. A ground marker shows the next impact area. | 20 seconds |
+| Helicopter | Helix rockets: fire twin explosive rockets that spiral around one another, leaving warm twisting trails and lingering exhaust. | 18 seconds |
 
 Friendly health bars are green and enemies red. In ground view they fade between 40 and 55 units from your controlled body; in strategy view they fade between 100 and 140 units from the map focus. The controlled unit uses its HUD health display only.
 
@@ -49,7 +49,7 @@ Recruit infantry, tanks, artillery and helicopters with **1–4** or the illustr
 
 Infantry have **2 health**, helicopters **12**, artillery **12**, and tanks **28**. Infantry are fragile skirmishers; aircraft rely on mobility and altitude rather than heavy armor. Friendly health bars are green and enemy bars are red, including allied players. Every unit shows an overhead health bar except the one you control, whose health remains in the HUD. Moving tanks fell trees and defeat enemy infantry beneath their hulls; allies, buildings and other vehicles still block movement. Crushed trees give no resources and use the normal regrowth system outside the test range.
 
-Tanks turn and aim their turrets independently, with a close-range blind spot. Artillery fires from elevated barrels along high arcs; helicopters bank in flight and fire rapid rounds from fixed twin machineguns. Infantry move at 3.2 units/second and sprint at 5.28. Defeated infantry bend and fall backward briefly, without a vehicle explosion. Infantry and helicopter bullets are thin, fast tracers with small muzzle flickers and no glowing halo; heavy shells and explosions retain their stronger ground illumination. Tanks have quick barrel reports, artillery has slower pressure launches, and their former firing sounds now play on shell impact. Vehicle destruction uses deeper, longer-resonating versions of those explosions. Confirmed infantry hits use a short hitmarker tick; infantry defeats stay silent. These original synthesized sounds follow distance and screen position with capped simultaneous voices; **M** or the speaker button mutes combat audio.
+Tanks turn and aim their turrets independently, with a close-range blind spot. Artillery fires from elevated barrels along high arcs; helicopters bank in flight and fire rapid rounds from fixed twin machineguns. Infantry move at 3.2 units/second and sprint at 5.28. Their firing range is 72 units; wider hip-fire spread rewards holding sights for precision. Defeated infantry bend and fall backward briefly, without a vehicle explosion. Infantry and helicopter bullets are thin, fast tracers with small muzzle flickers and no glowing halo; heavy shells and explosions retain their stronger ground illumination. Tanks have quick barrel reports, artillery has slower pressure launches, and their former firing sounds now play on shell impact. Vehicle destruction uses deeper, longer-resonating versions of those explosions. Confirmed infantry hits use a short hitmarker tick; infantry defeats stay silent. These original synthesized sounds follow distance and screen position with capped simultaneous voices; **M** or the speaker button mutes combat audio.
 
 This is a settlement, railway and combat prototype. Multiplayer and a world-editor UI are still to come; the local rivals currently stand in for other players.
 

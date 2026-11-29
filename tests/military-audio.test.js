@@ -21,7 +21,7 @@ function contextFixture(){
     createDynamicsCompressor(){return{...node(),threshold:{value:0},knee:{value:0},ratio:{value:0},attack:{value:0},release:{value:0}};},
     createGain(){return{...node(),gain:parameter()};},createStereoPanner(){return{...node(),pan:parameter()};},
     createBuffer(channels,length,sampleRate){assert.equal(channels,1);const samples=new Float32Array(length);return{length,sampleRate,duration:length/sampleRate,getChannelData:()=>samples};},
-    createBufferSource(){const source={...node(),playbackRate:{value:1},started:false,stopped:false,onended:null,start(at){this.started=true;this.at=at;},stop(){this.stopped=true;this.onended?.();}};sources.push(source);return source;},
+    createBufferSource(){const source={...node(),playbackRate:parameter(1),started:false,stopped:false,onended:null,start(at){this.started=true;this.at=at;},stop(){this.stopped=true;this.onended?.();}};sources.push(source);return source;},
     resume(){this.state='running';this.resumes++;return Promise.resolve();},suspend(){this.state='suspended';this.suspends++;return Promise.resolve();},close(){this.state='closed';this.closes++;return Promise.resolve();},
     advance(seconds){this.currentTime+=seconds;for(const source of sources)if(source.started&&!source.stopped&&!source.loop&&source.at+source.buffer.duration/source.playbackRate.value<=this.currentTime){source.stopped=true;source.onended?.();}},
   };
@@ -41,7 +41,7 @@ test('original combat clips are deterministic, distinct, finite and cleanly boun
   const fingerprints=new Set();
   for(const kind of Object.keys(MILITARY_SOUND_DURATIONS)){
     const a=synthesizeMilitarySound(kind),b=synthesizeMilitarySound(kind),variant=synthesizeMilitarySound(kind,{variant:1});
-    assert.deepEqual(a,b);assert.notDeepEqual(a,variant);assert.equal(a.length,Math.ceil(MILITARY_SOUND_DURATIONS[kind]*24000));if(kind!=='rotor'){assert.equal(a[0],0);assert.equal(a.at(-1),0);}
+    assert.deepEqual(a,b);assert.notDeepEqual(a,variant);assert.equal(a.length,Math.ceil(MILITARY_SOUND_DURATIONS[kind]*24000));if(kind!=='rotor'&&kind!=='rush'){assert.equal(a[0],0);assert.equal(a.at(-1),0);}
     let peak=0,energy=0,sum=0;for(const sample of a){assert.ok(Number.isFinite(sample));peak=Math.max(peak,Math.abs(sample));energy+=sample**2;sum+=sample;}
     assert.ok(peak>.1&&peak<=.821,`${kind} has an audible bounded transient`);assert.ok(Math.abs(sum/a.length)<.02);assert.ok(Math.sqrt(energy/a.length)>.025);fingerprints.add([...a.slice(100,110)].join(','));
   }
@@ -304,4 +304,64 @@ test('bombs release with a quiet mechanical thud and use heavy ground explosions
   assert.equal(f.sources.at(-1).buffer.length,Math.ceil(MILITARY_SOUND_DURATIONS.impact*MILITARY_AUDIO_RULES.sampleRate));
   f.context.advance(.1);f.audio.update(.1,{...f.options,events:[{type:'ram-impact',kind:'tank',position:{x:0,y:0,z:0}}]});
   assert.equal(f.sources.at(-1).buffer.length,Math.ceil(MILITARY_SOUND_DURATIONS.impact*MILITARY_AUDIO_RULES.sampleRate));assert.ok(f.sources.at(-1).playbackRate.value>1);
+});
+
+test('ram rush uses one continuous engine loop whose weight and pitch follow actual movement',t=>{
+  const f=fixture(t);f.audio.unlock();
+  const tank={id:'controlled-tank',kind:'tank',hp:60,humanControlled:true,abilityActiveUntil:4,x:0,y:0,z:0,speed:5};
+  const options={...f.options,walkingWeight:1,controlledUnit:tank,simulationTime:1};
+  f.audio.update(.1,options);assert.equal(f.audio.stats.rushVoices,1);assert.equal(f.audio.stats.played,1);
+  const source=f.sources[0],gain=source.connected[0],initialGain=gain.gain.value,initialRate=source.playbackRate.value,nodeCount=f.nodes.length;
+  assert.equal(source.loop,true);assert.equal(source.buffer.duration,MILITARY_SOUND_DURATIONS.rush);
+  tank.speed=28;f.context.advance(.1);f.audio.update(.1,options);
+  assert.ok(gain.gain.value>initialGain*2);assert.ok(source.playbackRate.value>initialRate);
+  assert.ok(source.playbackRate.automation.some(event=>event.type==='target'&&event.constant>0));
+  for(let frame=0;frame<120;frame++){f.context.advance(1/60);f.audio.update(1/60,options);}
+  assert.equal(f.sources.length,1);assert.equal(f.nodes.length,nodeCount);assert.equal(f.audio.stats.buffers,1,'steady rushing reuses its recording and nodes');
+  tank.speed=0;f.context.advance(.1);f.audio.update(.1,options);
+  assert.ok(gain.gain.value<initialGain);assert.ok(source.playbackRate.value<initialRate,'being blocked lowers tread noise and revs');
+  assert.ok(gain.gain.automation.every(event=>event.type!=='target'||event.constant>0));
+});
+
+test('rush audio fades out on expiry, death, relinquishing control and map switching',t=>{
+  for(const reason of ['expiry','death','unpossess','other-body','map']){
+    const f=fixture(t);f.audio.unlock();
+    const tank={id:'controlled-tank',kind:'tank',hp:60,humanControlled:true,abilityActiveUntil:4,x:0,y:0,z:0,speed:28};
+    const options={...f.options,walkingWeight:1,controlledUnit:tank,simulationTime:1};f.audio.update(.1,options);
+    const source=f.sources[0];
+    if(reason==='expiry')options.simulationTime=4;
+    if(reason==='death')tank.hp=0;
+    if(reason==='unpossess')tank.humanControlled=false;
+    if(reason==='other-body')options.controlledUnit={...tank,kind:'soldier'};
+    if(reason==='map')Object.assign(options,{walkingWeight:0,mapBlend:1});
+    f.context.advance(.1);f.audio.update(.1,options);
+    assert.equal(f.audio.stats.rushVoices,1,'a short fade prevents switching clicks');assert.equal(source.connected[0].gain.value,0);
+    f.context.advance(MILITARY_AUDIO_RULES.rushFade+.01);f.audio.update(.1,options);
+    assert.equal(f.audio.stats.rushVoices,0);assert.ok(source.stopped&&source.disconnected);
+  }
+});
+
+test('mute, hidden, pause and disposal immediately release the rush loop',t=>{
+  for(const reason of ['mute','hidden','pause','dispose']){
+    const f=fixture(t);f.audio.unlock();
+    const options={...f.options,walkingWeight:1,simulationTime:1,controlledUnit:{id:'controlled-tank',kind:'tank',hp:60,humanControlled:true,abilityActiveUntil:4,x:0,y:0,z:0,speed:28}};
+    f.audio.update(.1,options);const source=f.sources[0];assert.equal(f.audio.stats.rushVoices,1);
+    if(reason==='mute')f.audio.setMuted(true);
+    if(reason==='hidden'){f.document.hidden=true;f.document.dispatch('visibilitychange');}
+    if(reason==='pause')f.audio.update(.1,{...options,paused:true});
+    if(reason==='dispose')f.audio.dispose();
+    assert.equal(f.audio.stats.rushVoices,0);assert.equal(f.audio.stats.voices,0);assert.ok(source.stopped&&source.disconnected);
+  }
+});
+
+test('rush loop is seamless, bass-heavy and has no silent gaps',()=>{
+  for(const sampleRate of [8000,24000,48000]){
+    const samples=synthesizeMilitarySound('rush',{sampleRate});let maxStep=0,total=0,bass=0,low=0;
+    const a=1-Math.exp(-Math.PI*2*180/sampleRate),energies=[];
+    for(let i=0;i<samples.length;i++){if(i)maxStep=Math.max(maxStep,Math.abs(samples[i]-samples[i-1]));low+=(samples[i]-low)*a;bass+=low*low;total+=samples[i]**2;}
+    for(let start=0;start<samples.length;start+=sampleRate/10){let energy=0;for(let i=start;i<start+sampleRate/10;i++)energy+=samples[i]**2;energies.push(energy/(sampleRate/10));}
+    assert.ok(Math.abs(samples[0]-samples.at(-1))<=maxStep,'seam remains an ordinary waveform step');
+    assert.ok(bass/total>.6,'engine weight sits below 180 Hz');assert.ok(Math.min(...energies)>.04,'every tenth of a second carries engine body');
+    assert.ok(Math.max(...energies)/Math.min(...energies)<2,'there is no repeated rise-and-fall recording envelope');
+  }
 });

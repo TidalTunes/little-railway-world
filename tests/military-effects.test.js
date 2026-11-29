@@ -332,6 +332,46 @@ test('paired helix missiles use the authority curve, opposite phases and their c
   f.effects.update(.125);assert.equal(f.effects.stats.impacts,2);assert.equal(rockets.count,0);assert.deepEqual(f.effects.stats.lastImpact,{id:4,kind:'helix',surface:'grass',...b,time:1});
 });
 
+test('helix exhaust joins the actual spiral, tapers as it cools and leaves a short smoke wake',async t=>{
+  const {militaryProjectileLocalPoint}=await import('../src/military-abilities.js');
+  const f=fixture({maxProjectiles:1,maxParticles:256,maxMarks:0});t.after(()=>f.dispose());
+  const shot={kind:'helix',from:{x:0,y:4,z:0},to:{x:0,y:4,z:60},duration:1,helixRadius:.6,helixTurns:3,helixPhase:.4};
+  f.effects.fire(shot);f.effects.update(.2);
+  const streaks=f.root.getObjectByName('military-streaks'),smoke=f.root.getObjectByName('military-particles'),matrix=new Matrix4(),p=new Vector3(),expected=new Vector3();
+  assert.ok(streaks.count>8,'continuous sections make the winding trail visible');assert.ok(smoke.count>2);
+  const before=[];
+  for(let i=0;i<streaks.count;i++){
+    streaks.getMatrixAt(i,matrix);before.push({center:new Vector3().setFromMatrixPosition(matrix),width:new Vector3().setFromMatrixScale(matrix).x,opacity:streaks.geometry.attributes.effectOpacity.getX(i)});
+    for(const z of[-.5,.5]){
+      p.set(0,0,z).applyMatrix4(matrix);const u=p.z/60;
+      assert.ok(u>=-1e-6&&u<=.200001,'a trail only exists behind the missile');
+      militaryProjectileLocalPoint({localFrom:shot.from,localTo:shot.to,...shot},u,expected);
+      assert.ok(p.distanceTo(expected)<1e-4,'both endpoints lie on the real helix, not its straight firing axis');
+    }
+  }
+  f.effects.update(.1);let cooled=0;
+  for(let i=0;i<streaks.count;i++){
+    streaks.getMatrixAt(i,matrix);p.setFromMatrixPosition(matrix);const prior=before.find(value=>value.center.distanceTo(p)<1e-5);
+    if(!prior)continue;cooled++;assert.ok(new Vector3().setFromMatrixScale(matrix).x<prior.width);assert.ok(streaks.geometry.attributes.effectOpacity.getX(i)<prior.opacity);
+  }
+  assert.ok(cooled>5);f.effects.update(.7);assert.equal(f.effects.stats.projectiles,0);assert.ok(streaks.count>0,'the twist lingers briefly after impact');
+  f.effects.update(.5);assert.equal(streaks.count,0,'hot cores fade before their smoke');assert.ok(smoke.count>0);f.effects.update(2);assert.equal(f.effects.stats.active,0);
+});
+
+test('the final helix trail segment clips exactly at an early authoritative collision',async t=>{
+  const {militaryProjectileLocalPoint}=await import('../src/military-abilities.js');
+  const f=fixture({maxProjectiles:1,maxParticles:256,maxMarks:0});t.after(()=>f.dispose());
+  const from={x:0,y:4,z:0},to={x:0,y:4,z:60},flightProgress=.21,hit=militaryProjectileLocalPoint({localFrom:from,localTo:to,helixRadius:.6,helixTurns:3},flightProgress,new Vector3());
+  f.effects.fire({projectileId:'clip-helix',kind:'helix',from,to,duration:1,helixRadius:.6,helixTurns:3});f.effects.update(.1);
+  f.effects.finish({projectileId:'clip-helix',position:hit,flightProgress,defer:true});f.effects.update(.25);
+  const streaks=f.root.getObjectByName('military-streaks'),matrix=new Matrix4(),point=new Vector3();let reachesHit=false;
+  for(let i=0;i<streaks.count;i++)for(const z of[-.5,.5]){
+    streaks.getMatrixAt(i,matrix);point.set(0,0,z).applyMatrix4(matrix);assert.ok(point.z<=hit.z+1e-5,'no hot wake continues through the obstacle');
+    if(point.distanceTo(hit)<1e-5)reachesHit=true;
+  }
+  assert.ok(reachesHit);assert.equal(f.effects.stats.impacts,1);near(f.effects.stats.lastImpact.time,flightProgress);
+});
+
 test('piercing rounds leave a thin aerial streak only behind the round and fade shortly after arrival',t=>{
   const f=fixture({maxProjectiles:1,maxParticles:64,maxMarks:0,maxLights:4});t.after(()=>f.dispose());
   f.effects.fire({kind:'piercing',from:{x:0,y:3,z:0},to:{x:0,y:3,z:60},duration:.5});
@@ -400,6 +440,8 @@ test('charge streaks and ram sparks share fixed pools and fade without light emi
     f.effects.contact({kind:'charge',position:{x:0,y:0,z:0},heading:0});f.effects.update(0);
     const streaks=f.root.getObjectByName('military-streaks');assert.equal(streaks.count,2);
     near(Math.abs(positionAt(streaks).x),.95);near(positionAt(streaks).z,-.8);
+    const dust=f.root.getObjectByName('military-particles');assert.equal(dust.count,4,'each tread emits a broad wake plus a kicked-up plume');
+    const rushMatrix=new Matrix4();streaks.getMatrixAt(0,rushMatrix);assert.ok(new Vector3().setFromMatrixScale(rushMatrix).z>1);
     assert.equal(f.effects.stats.activeLights,0);assert.equal(f.effects.stats.marks,0);
     for(let i=0;i<100;i++)f.effects.contact({kind:'ram-impact',position:{x:i*.01,y:0,z:0},heading:Math.PI*.5});
     f.effects.update(0);assert.equal(f.effects.stats.particles,12);assert.equal(f.effects.stats.projectiles,0);assert.equal(f.effects.stats.activeLights,0);

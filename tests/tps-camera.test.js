@@ -72,3 +72,43 @@ test('overhead artillery firing never changes the targeting camera or kicks the 
     for(const key of ['distance','height','shoulder','fov'])assert.ok(Math.abs(before[key]-after[key])<1e-8,key);
   }
 });
+
+test('Ram Rush rumble follows speed, settles, stays cosmetic and respects reduced motion',()=>{
+  const camera=createTpsCameraState(),unit={id:'rush',kind:'tank',hp:84,speed:24,rushRemaining:3};
+  camera.update(unit,0);const pose=advance(camera,unit,{},.5);
+  assert.ok(Math.abs(pose.rumbleX)>0&&Math.abs(pose.rumbleX)<=.028);
+  assert.ok(Math.abs(pose.rumbleY)<=.018&&Math.abs(pose.rumbleRoll)<=.0022);
+  assert.equal(pose.recoil,0);assert.equal(Math.abs(pose.yawKick),0);
+  for(let i=0;i<20;i++)assert.deepEqual(camera.update(unit,0),pose,'zero-time render refreshes cannot advance rumble');
+  const reduced=camera.update(unit,0,{},true);
+  for(const key of ['rumbleX','rumbleY','rumbleRoll'])assert.equal(Math.abs(reduced[key]),0);
+  camera.update(unit,0,{},false);unit.rushRemaining=0;
+  const settled=advance(camera,unit,{});
+  for(const key of ['rumbleX','rumbleY','rumbleRoll'])assert.ok(Math.abs(settled[key])<1e-7);
+  const switched=camera.update({...unit,id:'next',kind:'helicopter',rushRemaining:3},0);
+  for(const key of ['rumbleX','rumbleY','rumbleRoll'])assert.equal(Math.abs(switched[key]),0);
+});
+
+test('Ram Rush vibration is frame-rate independent and cannot drift the aiming direction',t=>{
+  const unit={id:'tank',kind:'tank',hp:84,x:0,y:0,z:0,heading:.3,speed:24,rushRemaining:3};
+  const a=createTpsCameraState(),b=createTpsCameraState();let low,high;
+  for(let i=0;i<30;i++)low=a.update(unit,1/30);
+  for(let i=0;i<120;i++)high=b.update(unit,1/120);
+  for(const key of ['rumbleX','rumbleY','rumbleRoll'])assert.ok(Math.abs(low[key]-high[key])<1e-10);
+  const world={outline:[[-100,-100],[100,-100],[100,100],[-100,100]],mountains:[],rivers:[],lines:[],stations:[],placements:[],river:{points:[],width:0,y:-1.2}};
+  const walker=createWalkingPlayer(new Group(),world);t.after(()=>walker.dispose());walker.followUnit(unit,0);
+  const direction=walker.camera.getWorldDirection(new Vector3()),position=walker.camera.position.clone();
+  for(let i=0;i<120;i++){
+    walker.followUnit(unit,1/60);
+    assert.ok(walker.camera.getWorldDirection(new Vector3()).dot(direction)>1-1e-10);
+    assert.ok(walker.camera.position.distanceTo(position)<.035);
+  }
+});
+
+test('leaving control or dying clears rush vibration even during zero-time view refreshes',()=>{
+  const camera=createTpsCameraState(),unit={id:'rush',kind:'tank',hp:84,speed:24,rushRemaining:3};
+  advance(camera,unit,{},.5);camera.leave();unit.rushRemaining=0;
+  for(let i=0;i<20;i++)for(const key of ['rumbleX','rumbleY','rumbleRoll'])assert.equal(Math.abs(camera.update(unit,0)[key]),0);
+  unit.rushRemaining=3;advance(camera,unit,{},.5);unit.hp=0;
+  for(const key of ['rumbleX','rumbleY','rumbleRoll'])assert.equal(Math.abs(camera.update(unit,0)[key]),0);
+});

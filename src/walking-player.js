@@ -211,7 +211,12 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
       camera.position.lerp(topPosition,profile.top);target.lerp(topTarget,profile.top);
     }
     const fov=profile?.fov??WALKING.fov,far=followKind?260:WALKING.far;if(Math.abs(camera.fov-fov)>1e-7||camera.far!==far){camera.fov=fov;camera.far=far;camera.updateProjectionMatrix();}
+    if(profile?.rumbleX||profile?.rumbleY){
+      viewDirection.copy(rightVector).multiplyScalar(Math.cos(orbit)).addScaledVector(forwardVector,-Math.sin(orbit)).multiplyScalar(profile.rumbleX).addScaledVector(up,profile.rumbleY);
+      camera.position.add(viewDirection);target.add(viewDirection);
+    }
     camera.up.copy(up);camera.lookAt(target);camera.updateMatrixWorld(true);
+    if(profile?.rumbleRoll){camera.rotateZ(profile.rumbleRoll);camera.updateMatrixWorld(true);}
   }
 
   function interpolatePosition(){

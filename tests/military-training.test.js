@@ -120,7 +120,7 @@ test('infantry camera-relative diagonal movement keeps normal speed rather than 
 });
 
 test('infantry sustains triple cadence with light damage, long reach and bounded ADS spread',()=>{
-  assert.equal(MILITARY_RULES.soldier.interval,.15);assert.equal(MILITARY_RULES.soldier.attack,.5);assert.equal(MILITARY_RULES.soldier.range,55);
+  assert.equal(MILITARY_RULES.soldier.interval,.15);assert.equal(MILITARY_RULES.soldier.attack,.5);assert.equal(MILITARY_RULES.soldier.range,72);
   function run(ads){
     const f=fixture([at('soldier')]),unit=f.sim.units.find(u=>u.id==='soldier'),point={x:0,y:2,z:40};f.sim.possess('teal','soldier');
     const control=fire=>f.sim.setDirectControl('teal',{aimYaw:0,aimAt:point,aim:ads,fire});tick(f.sim,3,()=>control(false));f.sim.drainEvents();

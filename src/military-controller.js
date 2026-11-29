@@ -126,7 +126,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
   return {simulation,art,audio,hud,input,matchHud,selectedIds,project,groundAt,buy,possess,enterGround,leaveGround,setRole,activateAbility,
     get role(){return role();},get matchMode(){return matchMode;},get modal(){return !!matchHud?.modal;},
     get controlledUnit(){return matchMode?simulation.controlledUnit(ownerId):null;},
-    get renderUnit(){const unit=simulation.controlledUnit?.(ownerId)??simulation.units.find(u=>u.id===(lastUnitId??local()?.lastUnitId));return unit?{...unit,...art.poseFor?.(unit.id)}:null;},
+    get renderUnit(){const controlled=simulation.controlledUnit?.(ownerId),unit=controlled??simulation.units.find(u=>u.id===(lastUnitId??local()?.lastUnitId));return unit?{...unit,...art.poseFor?.(unit.id),rushRemaining:controlled?.kind==='tank'?Math.max(0,controlled.abilityActiveUntil-simulation.elapsed):0}:null;},
     control(input,pose){
       if(!matchMode)return;
       const unit=simulation.controlledUnit(ownerId);if(!unit)return;
@@ -180,13 +180,12 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
         Object.assign(canvas.dataset,{playerRole:role(),matchTeams:String(world.gameplay.match.teams.length),matchPlayers:String(simulation.match.players.length),controlledUnit:unit?.id??'',controlledKind:unit?.kind??'',abilityReady:String(!!ability?.ready),abilityRemaining:String(ability?.remaining??0),abilityArmed:String(!!ability?.armed),abilityActive:String(ability?.activeRemaining??0)});
       }
       if(options.renderReady!==false)art.update(dt,{simulation,events,...options,selectedIds,ownerId,reducedMotion:reducedMotion?.matches});
-      const aimingUnit=simulation.controlledUnit(ownerId),ability=simulation.abilityState(ownerId);
-      const bombing=aimingUnit?.kind==='helicopter'&&(ability?.ready||ability?.activeRemaining>0);
-      const showTrajectory=walking&&!transitioning&&!matchHud?.modal&&(aimingUnit?.kind==='artillery'||bombing);
+      const aimingUnit=simulation.controlledUnit(ownerId);
+      const showTrajectory=walking&&!transitioning&&!matchHud?.modal&&aimingUnit?.kind==='artillery';
       const aimingPose=showTrajectory?{...aimingUnit,...art.poseFor?.(aimingUnit.id)}:aimingUnit;
-      const preview=showTrajectory?(bombing?simulation.bombPreview?.(ownerId,{pose:aimingPose}):simulation.aimPreview?.(ownerId,{pose:aimingPose})):null;
-      trajectory.update(aimingPose,bombing&&preview?{...preview,footprintOnly:true}:preview,showTrajectory);
-      audio.update(dt,{events,units:simulation.units,...options,world,root:parent,paused:dt<=0||options.renderReady===false});
+      const preview=showTrajectory?simulation.aimPreview?.(ownerId,{pose:aimingPose}):null;
+      trajectory.update(aimingPose,preview,showTrajectory);
+      audio.update(dt,{events,units:simulation.units,...options,world,root:parent,controlledUnit:aimingUnit,simulationTime:simulation.elapsed,paused:dt<=0||options.renderReady===false});
       let shieldedCount=0;for(const unit of own)if(selectedIds.has(unit.id)&&unit.shielded)shieldedCount++;
       const stock=settlement.game.resourcesAt();hud.update({resources:stock.resources,food:stock.food,counts,training,controlledKind:simulation.controlledUnit(ownerId)?.kind,visible:role()!=='tps',available:!transitioning,disabledReason:'Changing view',walking,selectedCount:selectedIds.size,
         shieldedCount,feedback:simulation.elapsed<feedbackUntil?feedback:''});
