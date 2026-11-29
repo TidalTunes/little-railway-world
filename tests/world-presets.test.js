@@ -11,21 +11,23 @@ import {createStressWorld} from '../src/stress-world.js';
 const parameters=query=>new URLSearchParams(query);
 const baseUrl='https://example.test/little-railway-world/';
 
-test('normal and seeded launches open the compact TPS battle range',async()=>{
+test('normal and seeded launches open the four-team island match with the standard economy',async()=>{
   for(const query of ['', 'seed=game-design']){
     const params=parameters(query),input=await createLaunchWorld(params,baseUrl);
-    assert.equal(launchLayout(params),'tps-range');
-    assert.deepEqual(input,createTpsRangeWorld(query?{seed:'game-design'}:{}));
+    assert.equal(launchLayout(params),'match');
+    assert.deepEqual(input,createMatchWorld(query?{seed:'game-design'}:{}));
     assert.equal(input.surface??null,null);
     assert.equal(input.camera.startInDetail,true);
     assert.equal(input.cities.length,0);assert.equal(input.traffic.trainCount,0);
     assert.equal(input.gameplay.starterHouse.kind,'house');
-    assert.equal(input.gameplay.match.players.length,1);assert.equal(input.gameplay.training.units.length,198);
-    assert.equal(input.gameplay.training.units.filter(unit=>unit.target).length,99);
+    assert.equal(input.gameplay.match.players.length,16);assert.equal(input.gameplay.match.teams.length,4);
+    assert.equal(input.gameplay.playerBots.length,15);assert.equal(input.gameplay.training,undefined);
+    assert.equal(input.gameplay.startSeconds,0);assert.equal(input.gameplay.economy,'loops');
+    assert.deepEqual(input.gameplay.military,{enabled:true,startResources:40,startFood:12,startGold:50});
   }
 });
 
-test('the range has an explicit link and the four-team island remains available',async()=>{
+test('the battle range and explicit four-team match links remain available',async()=>{
   assert.deepEqual(await createLaunchWorld(parameters('layout=tps-range&seed=controls'),baseUrl),createTpsRangeWorld({seed:'controls'}));
   const input=await createLaunchWorld(parameters('layout=match'),baseUrl);
   assert.deepEqual(input,createMatchWorld());

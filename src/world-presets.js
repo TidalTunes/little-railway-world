@@ -1,8 +1,8 @@
 import {createStressWorld} from './stress-world.js';
 
-export const DEFAULT_LAYOUT='tps-range';
+export const DEFAULT_LAYOUT='match';
 
-/** The temporary controls range opens first; saved matches remain explicit.
+/** Open the four-team island match; the combat range remains an explicit preset.
  * The old ?cities= shortcut still opens the classic generator. */
 export function launchLayout(parameters){
   return parameters.get('layout')??(parameters.has('cities')?'classic':DEFAULT_LAYOUT);
