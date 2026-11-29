@@ -28,30 +28,52 @@ test('autonomous match avatars remain unbuffed until a human explicitly takes co
   const {sim}=fixture('soldier',{human:false});assert.ok(sim.units.every(u=>u.maxHp===MILITARY_RULES[u.kind].health));sim.dispose();
 });
 
-test('infantry rapid fire triples the firing cadence, tightens spread and expires after five seconds',()=>{
+test('infantry rapid fire increases the firing cadence by half, tightens spread and expires after five seconds',()=>{
   const normal=fixture(),rapid=fixture();normal.unit.nextShotAt=rapid.unit.nextShotAt=.05;assert.equal(rapid.sim.activateAbility('a').ok,true);assert.equal(rapid.sim.abilityState('a').activeRemaining,5);
   tick(normal.sim,.9,{fire:true});tick(rapid.sim,.9,{fire:true});const a=normal.sim.drainEvents().filter(e=>e.type==='shot'),b=rapid.sim.drainEvents().filter(e=>e.type==='shot');
-  assert.equal(b.length,a.length*3);assert.ok(a.length>=6);const deviation=shots=>shots.reduce((sum,e)=>sum+Math.hypot(e.localForward.x,e.localForward.y),0)/shots.length;
+  assert.equal(b.length,a.length*1.5);assert.ok(a.length>=6);const deviation=shots=>shots.reduce((sum,e)=>sum+Math.hypot(e.localForward.x,e.localForward.y),0)/shots.length;
   assert.ok(deviation(b)<deviation(a)*.55);tick(rapid.sim,4.2);assert.equal(rapid.sim.abilityState('a').activeRemaining,0);assert.ok(rapid.sim.abilityState('a').remaining>9);normal.sim.dispose();rapid.sim.dispose();
 });
 
-for(const kind of ['soldier','tank','artillery'])test(`${kind} ability cannot be renewed by switching and is canceled when leaving its body`,()=>{
+for(const kind of ['soldier','tank','artillery','helicopter'])test(`${kind} ability cannot be renewed by switching and is canceled when leaving its body`,()=>{
   const {sim,unit}=fixture(kind);assert.equal(sim.activateAbility('a').ok,true);assert.equal(sim.activateAbility('a').code,'ability-cooldown');tick(sim,.5);
   const before=sim.abilityState('a').remaining;sim.possess('a','spare',{human:true});assert.equal(unit.abilityArmed,false);assert.equal(unit.abilityActiveUntil,0);sim.possess('a',unit.id,{human:true});near(sim.abilityState('a').remaining,before);assert.equal(sim.activateAbility('a').code,'ability-cooldown');
   tick(sim,MILITARY_ABILITIES[kind].cooldown);assert.equal(sim.abilityState('a').ready,true);sim.activateAbility('a');sim.release('a');assert.equal(unit.abilityArmed,false);assert.equal(unit.abilityActiveUntil,0);assert.equal(sim.abilityState('a'),null);sim.dispose();
 });
 
-test('piercing round travels through several enemies, deals double damage once each and leaves allies unharmed',()=>{
-  const {sim,unit}=fixture('tank',{targets:[target('first',15),target('friend',23,'tank','a'),target('second',32)]});for(const u of sim.units.filter(u=>['first','friend','second'].includes(u.id)))u.y=.6;
-  assert.equal(sim.activateAbility('a').ok,true);tick(sim,.05,{fire:true});const shot=sim.drainEvents().find(e=>e.type==='shot');assert.equal(shot.projectile,'piercing');assert.equal(shot.ability,'piercing');assert.ok(shot.to.z>100);assert.equal(unit.abilityArmed,false);
-  const first=sim.units.find(u=>u.id==='first'),second=sim.units.find(u=>u.id==='second'),friend=sim.units.find(u=>u.id==='friend');assert.equal(second.hp,28,'a remote target is not hit before the projectile arrives');
-  tick(sim,.45);near(first.hp,18);near(second.hp,18);near(friend.hp,28);const impacts=sim.drainEvents().filter(e=>e.type==='impact'&&e.projectileId===shot.projectileId);assert.equal(impacts.filter(e=>e.hit).length,2);assert.ok(impacts.filter(e=>e.hit).every(e=>!e.terminal));assert.ok(impacts.some(e=>e.terminal));sim.dispose();
+test('tank rush starts forward immediately, steers and accelerates beyond its normal controlled speed',()=>{
+  const {sim,unit}=fixture('tank');assert.equal(sim.activateAbility('a').ok,true);assert.equal(unit.abilityArmed,false);near(sim.abilityState('a').activeRemaining,3);
+  tick(sim,1);assert.ok(unit.z>10);assert.ok(unit.speed>MILITARY_RULES.tank.speed*1.5);const heading=unit.heading;tick(sim,.5,{right:1});assert.ok(unit.heading<heading-.3);assert.ok(unit.x<0);
+  tick(sim,1.6);assert.equal(sim.abilityState('a').activeRemaining,0);sim.dispose();
 });
 
-test('piercing is stopped by scenery and checks targets at their current positions during flight',()=>{
-  const wall={kind:'house',buildingType:'wall',x:0,z:24,y:0,width:12,depth:2,height:5};const {sim}=fixture('tank',{targets:[target('near',15),target('far',35)],placements:[wall]});for(const u of sim.units.filter(u=>u.ownerId==='b'))u.y=.6;
-  sim.activateAbility('a');tick(sim,.05,{fire:true});tick(sim,.4);near(sim.units.find(u=>u.id==='near').hp,18);near(sim.units.find(u=>u.id==='far').hp,28);sim.dispose();
-  const moving=fixture('tank',{targets:[target('moving',60)]});const enemy=moving.sim.units.find(u=>u.id==='moving');enemy.y=.6;moving.sim.activateAbility('a');tick(moving.sim,.05,{fire:true});enemy.x=8;tick(moving.sim,.5);near(enemy.hp,28);moving.sim.dispose();
+test('tank rush shoves and damages each hostile ground vehicle once, while infantry can be crushed',()=>{
+  const {sim,unit}=fixture('tank',{targets:[target('enemy',7),target('infantry',3,'soldier')]});const enemy=sim.units.find(u=>u.id==='enemy');assert.equal(sim.activateAbility('a').ok,true);tick(sim,2.5);
+  near(enemy.hp,20);assert.ok(enemy.z>7);assert.ok(unit.z>7);assert.ok(distance(unit,enemy)>=unit.radius+enemy.radius+.03);assert.equal(sim.units.find(u=>u.id==='infantry'),undefined);
+  const hits=sim.drainEvents().filter(e=>e.type==='ram-impact');assert.equal(hits.length,1);assert.equal(hits[0].targetId,'enemy');sim.dispose();
+});
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+
+test('rush respects friendly vehicles, walls and water instead of clipping or pushing through them',()=>{
+  const scenarios=[{targets:[target('friend',7,'tank','a')]},{placements:[{kind:'house',buildingType:'wall',x:0,z:8,y:0,width:12,depth:2,height:5}]},{surfaceAt:(x,z)=>({type:z>8?'water':'ground',height:0})}];
+  for(const options of scenarios){const {sim,unit}=fixture('tank',options);sim.activateAbility('a');tick(sim,3);assert.ok(unit.z<8);const friend=sim.units.find(u=>u.id==='friend');if(friend){near(friend.hp,28);near(friend.z,7);assert.ok(distance(unit,friend)>=unit.radius+friend.radius);}assert.equal(sim.drainEvents().filter(e=>e.type==='ram-impact').length,0);sim.dispose();}
+});
+
+test('a friendly blocker cancels the proposed ram instead of pushing an enemy without moving',()=>{
+  const {sim,unit}=fixture('tank',{targets:[{...target('friend',1,'tank','a'),x:2.65},target('enemy',3.2)]});Object.assign(sim.units.find(u=>u.id==='friend'),{x:2.65,z:1});sim.activateAbility('a');tick(sim,.05);near(unit.z,0);near(sim.units.find(u=>u.id==='enemy').hp,28);near(sim.units.find(u=>u.id==='enemy').z,3.2);assert.equal(sim.drainEvents().filter(e=>e.type==='ram-impact').length,0);sim.dispose();
+});
+
+test('a rammed vehicle pinned against a building still blocks the charging tank',()=>{
+  const {sim,unit}=fixture('tank',{targets:[target('enemy',7)],placements:[{kind:'house',buildingType:'wall',x:0,z:10,y:0,width:12,depth:2,height:5}]});const enemy=sim.units.find(u=>u.id==='enemy');sim.activateAbility('a');tick(sim,3);
+  near(enemy.hp,20);assert.ok(enemy.z<8);assert.ok(distance(unit,enemy)>=unit.radius+enemy.radius);assert.equal(sim.drainEvents().filter(e=>e.type==='ram-impact').length,1);sim.dispose();
+});
+
+test('rush armor halves incoming damage only while the charge is active',()=>{
+  const {sim,unit}=fixture('tank',{targets:[target('gun',30)]});const gun=sim.units.find(u=>u.id==='gun');sim.possess('b','gun');gun.heading=Math.PI;gun.nextShotAt=0;sim.activateAbility('a');
+  // Keep the target pinned so the comparison isolates armor, not movement.
+  const hit=()=>{unit.driveSpeed=0;sim.setDirectControl('b',{aimAt:{x:unit.x,y:unit.y+.55,z:unit.z},fire:true});sim.update(.05);};
+  for(let i=0;i<45;i++)hit();const armored=sim.drainEvents().filter(e=>e.type==='damage'&&e.unitId===unit.id&&e.armored);assert.ok(armored.length);assert.ok(armored.every(e=>e.amount<=2.5));
+  tick(sim,1);gun.nextShotAt=0;for(let i=0;i<45;i++)hit();const regular=sim.drainEvents().filter(e=>e.type==='damage'&&e.unitId===unit.id&&!e.armored);assert.ok(regular.some(e=>e.amount>2.5));sim.dispose();
 });
 
 test('artillery has an eighty-unit physical reach with a fixed launch speed',()=>{
@@ -67,24 +89,35 @@ test('barrage launches ten real shells in a wider pattern, preserves ballistic s
   assert.ok(shots.at(-1).time-shots[0].time>1);sim.dispose();
 });
 
-test('helicopter ability launches two opposite explosive helices along the real aircraft aim',()=>{
-  const {sim,unit}=fixture('helicopter',{targets:[target('enemy',28),target('friend',29,'tank','a')]});unit.pitch=.17;assert.equal(sim.activateAbility('a').ok,true);
-  const shots=sim.drainEvents().filter(e=>e.type==='shot');assert.equal(shots.length,2);assert.ok(shots.every(e=>e.projectile==='helix'&&e.ability==='helix'));near(shots[1].helixPhase-shots[0].helixPhase,Math.PI);assert.equal(unit.shotSequence,2);assert.equal(sim.activateAbility('a').code,'ability-cooldown');
-  const positions=shots.map(s=>militaryProjectileLocalPoint(s,.5,{}));assert.ok(Math.hypot(positions[0].x-positions[1].x,positions[0].y-positions[1].y)>.7);
-  tick(sim,2);const impacts=sim.drainEvents().filter(e=>e.type==='impact'&&e.ability==='helix');assert.equal(impacts.length,2);assert.ok(impacts.every(e=>e.splash===5&&e.terminal&&Number.isFinite(e.localPosition.x)));near(sim.units.find(u=>u.id==='friend').hp,28);assert.ok(sim.units.find(u=>u.id==='enemy').hp<28);sim.dispose();
+test('bombing run drops eight bombs along the flown path and keeps normal weapons available',()=>{
+  const {sim,unit}=fixture('helicopter');sim.activateAbility('a');tick(sim,4,{forward:1,fire:true});const shots=sim.drainEvents().filter(e=>e.type==='shot'),bombs=shots.filter(e=>e.projectile==='bomb');
+  assert.equal(bombs.length,8);assert.ok(shots.some(e=>e.projectile==='tracer'));assert.ok(bombs.every(e=>e.ability==='bombing-run'&&e.muzzle===false));assert.ok(bombs.at(-1).from.z-bombs[0].from.z>20);near(bombs.at(-1).time-bombs[0].time,3.5);assert.equal(sim.abilityState('a').activeRemaining,0);assert.equal(sim.stats.pendingProjectiles,0);sim.dispose();
 });
 
-test('helix missiles stop on cover before hitting units behind it',()=>{
-  const wall={kind:'house',buildingType:'wall',x:0,z:15,y:0,width:20,depth:2,height:12},{sim}=fixture('helicopter',{targets:[target('enemy',28)],placements:[wall]});sim.activateAbility('a');const shots=sim.drainEvents().filter(e=>e.type==='shot');tick(sim,1);
-  const impacts=sim.drainEvents().filter(e=>e.type==='impact'&&e.ability==='helix');assert.equal(impacts.length,2);assert.ok(impacts.every(e=>e.position.z<15&&e.time<shots[0].duration&&e.terminal));near(sim.units.find(u=>u.id==='enemy').hp,28);sim.dispose();
+test('bomb preview and dropped bombs share gravity, flight inertia and the actual landing footprint',()=>{
+  const {sim,unit}=fixture('helicopter');unit.y=12;unit.velocityZ=10;unit.velocityX=3;const preview=sim.bombPreview('a'),before=sim.stats;assert.equal(preview.valid,true);assert.equal(preview.splash,4);near(preview.to.y,0,.015);assert.ok(preview.to.z>4);assert.deepEqual(sim.stats,before);
+  sim.activateAbility('a');const shot=sim.drainEvents().find(e=>e.type==='shot'&&e.projectile==='bomb');assert.deepEqual(shot.localFrom,preview.localFrom);assert.deepEqual(shot.localTo,preview.localTo);near(shot.duration,preview.duration);
+  const at=t=>militaryProjectileLocalPoint(shot,t/shot.duration,{}),p0=at(0),p1=at(.1),p2=at(.2);near((p2.y-2*p1.y+p0.y)/.01,-18);near((p1.z-p0.z)/.1,4.5);near((p1.x-p0.x)/.1,1.35);
+  const posePreview=sim.bombPreview('a',{pose:{y:6,x:7}});assert.ok(posePreview.duration<preview.duration);near(posePreview.from.x,7);sim.dispose();
+});
+
+test('bombs explode on nearby enemies, spare allies and stop at elevated cover',()=>{
+  const {sim}=fixture('helicopter',{targets:[target('enemy',0),{...target('friend',0,'tank','a'),x:2}]});sim.activateAbility('a');sim.release('a');tick(sim,1.5,null);
+  const impact=sim.drainEvents().find(e=>e.type==='impact'&&e.projectile==='bomb');assert.ok(impact);assert.equal(impact.terminal,true);assert.equal(impact.splash,4);assert.ok(impact.flightProgress>0&&impact.flightProgress<=1);assert.ok(sim.units.find(u=>u.id==='enemy').hp<28);near(sim.units.find(u=>u.id==='friend').hp,28);sim.dispose();
+  const cover=fixture('helicopter',{placements:[{kind:'house',buildingType:'wall',x:0,z:0,y:0,width:10,depth:10,height:3}]});cover.sim.activateAbility('a');cover.sim.release('a');tick(cover.sim,1,null);const top=cover.sim.drainEvents().find(e=>e.type==='impact'&&e.projectile==='bomb');assert.ok(top.position.y>2.8);cover.sim.dispose();
+});
+
+test('releasing a helicopter cancels undropped bombs but leaves already falling bombs alive',()=>{
+  const {sim,unit}=fixture('helicopter');sim.activateAbility('a');tick(sim,.55);assert.equal(unit.bombsRemaining,6);assert.equal(sim.stats.pendingProjectiles,6);sim.release('a');assert.equal(unit.bombsRemaining,0);assert.equal(sim.stats.pendingProjectiles,0);tick(sim,4,null);
+  const events=sim.drainEvents();assert.equal(events.filter(e=>e.type==='shot'&&e.projectile==='bomb').length,2);assert.equal(events.filter(e=>e.type==='impact'&&e.projectile==='bomb').length,2);sim.dispose();
 });
 
 test('projectile curves use the same caller-owned buffer and start/end at their declared endpoints',()=>{
   const path={localFrom:{x:0,y:3,z:0},localTo:{x:20,y:1,z:30},helixRadius:.6,helixPhase:0,helixTurns:3},out={};assert.equal(militaryProjectileLocalPoint(path,0,out),out);assert.deepEqual(out,path.localFrom);militaryProjectileLocalPoint(path,1,out);for(const key of ['x','y','z'])near(out[key],path.localTo[key]);assert.equal(MILITARY_CONTROL_BONUS.health,3);assert.equal(MILITARY_CONTROL_BONUS.speed,1.5);
 });
 
-test('five seconds of rapid fire sustain twenty shots per second and return to the normal interval',()=>{
-  const {sim,unit}=fixture();unit.nextShotAt=.05;sim.activateAbility('a');tick(sim,5,{fire:true});const burst=sim.drainEvents().filter(e=>e.type==='shot');assert.equal(burst.length,100);for(let i=1;i<burst.length;i++)near(burst[i].time-burst[i-1].time,.05);
+test('five seconds of rapid fire sustain ten shots per second and return to the normal interval',()=>{
+  const {sim,unit}=fixture();unit.nextShotAt=.05;sim.activateAbility('a');tick(sim,5,{fire:true});const burst=sim.drainEvents().filter(e=>e.type==='shot');assert.equal(burst.length,50);for(let i=1;i<burst.length;i++)near(burst[i].time-burst[i-1].time,.1);
   tick(sim,.95,{fire:true});const normal=sim.drainEvents().filter(e=>e.type==='shot');assert.ok(normal.length>=6&&normal.length<=7);for(let i=2;i<normal.length;i++)near(normal[i].time-normal[i-1].time,.15);assert.equal(sim.abilityState('a').activeRemaining,0);sim.dispose();
 });
 
@@ -94,9 +127,13 @@ test('death cancels active/armed powers and respawning human control reapplies b
   const rebuilt=sim.units.find(u=>u.id===unit.id);assert.equal(rebuilt.humanControlled,false);assert.equal(rebuilt.maxHp,MILITARY_RULES.tank.health);sim.dispose();
 });
 
-test('abilities respect the shared projectile cap without spending cooldown for a rejected missile pair',()=>{
-  const {sim,unit}=fixture('helicopter');for(let i=0;i<MILITARY_RULES.maxProjectiles/2;i++){unit.abilityReadyAt=0;assert.equal(sim.activateAbility('a').ok,true);}
-  assert.equal(sim.stats.projectiles,MILITARY_RULES.maxProjectiles);unit.abilityReadyAt=0;assert.equal(sim.activateAbility('a').code,'projectile-limit');assert.equal(sim.abilityState('a').ready,true);assert.equal(sim.stats.projectiles,MILITARY_RULES.maxProjectiles);sim.dispose();assert.equal(sim.stats.projectiles,0);
+test('bombing runs reserve a finite projectile budget and reject overflow without spending cooldown',()=>{
+  const players=Array.from({length:257},(_,i)=>({id:`pilot-${i}`,teamId:'blue',spawn:{x:i*5,z:-100}}));
+  const world={seed:'bomb-budget',players,gameplay:{match:{players,localPlayerId:players[0].id},training:{units:players.map((p,i)=>({id:`heli-${i}`,ownerId:p.id,kind:'helicopter',x:i*5,z:0}))}}};
+  const sim=createMilitarySimulation(world,{surfaceAt:()=>({type:'ground',height:0})});
+  for(let i=0;i<256;i++){sim.possess(players[i].id,`heli-${i}`,{human:true});assert.equal(sim.activateAbility(players[i].id).ok,true);}
+  assert.equal(sim.stats.projectiles,MILITARY_RULES.maxProjectiles);assert.equal(sim.stats.pendingProjectiles,256*7);sim.possess(players[256].id,'heli-256',{human:true});assert.equal(sim.activateAbility(players[256].id).code,'projectile-limit');assert.equal(sim.abilityState(players[256].id).ready,true);
+  sim.release(players[0].id);assert.equal(sim.stats.projectiles,MILITARY_RULES.maxProjectiles-7);sim.dispose();assert.equal(sim.stats.projectiles,0);
 });
 
 test('queued barrage shells reserve the same finite projectile budget as flying shots',()=>{

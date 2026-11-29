@@ -377,3 +377,32 @@ test('an early piercing collision clips the lingering streak before the frame ad
   for(let i=0;i<streaks.count;i++){streaks.getMatrixAt(i,matrix);const p=new Vector3().setFromMatrixPosition(matrix),s=new Vector3().setFromMatrixScale(matrix);assert.ok(p.z+s.z*.5<=12.00001,'no trail gets emitted beyond the blocking surface');}
   f.effects.update(2);assert.equal(f.effects.stats.impacts,1);
 });
+
+test('gravity bombs fall from the release point without a gun flash and explode once on the ground',()=>{
+  const f=fixture({maxLights:4});
+  try{
+    f.effects.fire({kind:'bomb',projectileId:'drop',from:{x:0,y:9,z:0},to:{x:0,y:0,z:8},duration:1,arcHeight:2.25,muzzle:false});
+    f.effects.update(0);assert.equal(f.effects.stats.particles,0,'no muzzle explosion or smoke at release');
+    assert.equal(f.effects.stats.activeLights,0,'a falling bomb is not a rocket torch');
+    const bombs=f.root.getObjectByName('military-rockets');assert.equal(bombs.count,1);near(positionAt(bombs).y,9);
+    f.effects.update(.5);near(positionAt(bombs).y,6.75);near(positionAt(bombs).z,4);
+    const point={x:0,y:3.9375,z:6};
+    f.effects.finish({projectileId:'drop',position:point,flightProgress:.75,defer:true});f.effects.update(.25);
+    assert.equal(f.effects.stats.projectiles,0);assert.equal(f.effects.stats.impacts,1);near(f.effects.stats.lastImpact.time,.75);
+    assert.equal(f.effects.stats.lastImpact.y,point.y);assert.ok(f.effects.stats.activeLights>0,'the impact lights the environment');
+    f.effects.update(5);assert.equal(f.effects.stats.impacts,1);assert.equal(f.effects.stats.active,0);
+  }finally{f.dispose();}
+});
+
+test('charge streaks and ram sparks share fixed pools and fade without light emitters or scorch marks',()=>{
+  const f=fixture({maxParticles:12,maxLights:4});
+  try{
+    f.effects.contact({kind:'charge',position:{x:0,y:0,z:0},heading:0});f.effects.update(0);
+    const streaks=f.root.getObjectByName('military-streaks');assert.equal(streaks.count,2);
+    near(Math.abs(positionAt(streaks).x),.95);near(positionAt(streaks).z,-.8);
+    assert.equal(f.effects.stats.activeLights,0);assert.equal(f.effects.stats.marks,0);
+    for(let i=0;i<100;i++)f.effects.contact({kind:'ram-impact',position:{x:i*.01,y:0,z:0},heading:Math.PI*.5});
+    f.effects.update(0);assert.equal(f.effects.stats.particles,12);assert.equal(f.effects.stats.projectiles,0);assert.equal(f.effects.stats.activeLights,0);
+    f.effects.update(1);assert.equal(f.effects.stats.active,0);assert.equal(f.effects.stats.drawCalls,0);
+  }finally{f.dispose();}
+});

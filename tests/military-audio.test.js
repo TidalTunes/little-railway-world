@@ -294,3 +294,14 @@ test('helix missiles use rocket launches and heavy impacts while ordinary helico
   f.context.advance(.2);f.audio.update(.1,{...f.options,events:[f.shot('helicopter')]});
   assert.equal(f.sources.at(-1).buffer.duration,MILITARY_SOUND_DURATIONS.machinegun);
 });
+
+test('bombs release with a quiet mechanical thud and use heavy ground explosions',t=>{
+  const f=fixture(t);f.audio.unlock();
+  f.audio.update(.1,{...f.options,events:[{...f.shot('helicopter'),projectile:'bomb',muzzle:false}]});
+  const release=f.sources.at(-1);assert.equal(release.buffer.duration,MILITARY_SOUND_DURATIONS.cannon);
+  assert.ok(release.playbackRate.value>1.2);assert.ok(release.connected[0].gain.value<.12,'drop release is quieter than a gunshot');
+  f.context.advance(.5);f.audio.update(.1,{...f.options,events:[{type:'impact',kind:'helicopter',projectile:'bomb',position:{x:0,y:0,z:0}}]});
+  assert.equal(f.sources.at(-1).buffer.length,Math.ceil(MILITARY_SOUND_DURATIONS.impact*MILITARY_AUDIO_RULES.sampleRate));
+  f.context.advance(.1);f.audio.update(.1,{...f.options,events:[{type:'ram-impact',kind:'tank',position:{x:0,y:0,z:0}}]});
+  assert.equal(f.sources.at(-1).buffer.length,Math.ceil(MILITARY_SOUND_DURATIONS.impact*MILITARY_AUDIO_RULES.sampleRate));assert.ok(f.sources.at(-1).playbackRate.value>1);
+});

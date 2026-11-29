@@ -101,8 +101,11 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
         const label=ability.armed?'Next shot':active?`${Math.ceil(ability.activeRemaining)}s active`:ability.ready?'Ready':`${Math.ceil(ability.remaining)}s`;
         write(nodes['ability-name'],ability.name);write(nodes['ability-state'],label);nodes.ability.dataset.state=status;
         nodes.ability.disabled=!ability.ready||!!next.building||!!next.transitioning||open||!!decision;
-        nodes.ability.setAttribute('aria-label',`${ability.name}. ${ability.armed?'Armed for your next shot':active?`Active for ${Math.ceil(ability.activeRemaining)} seconds`:ability.ready?'Ready. Press E':`Ready in ${Math.ceil(ability.remaining)} seconds`}.`);
-        nodes['ability-progress'].style.transform=`scaleX(${ability.ready||ability.armed?1:Math.max(0,Math.min(1,1-ability.remaining/Math.max(1,ability.cooldown)))})`;
+        const description=ability.description?` ${ability.description}`:'';
+        nodes.ability.setAttribute('title',`${ability.name} · E${description?` —${description}`:''}`);
+        nodes.ability.setAttribute('aria-label',`${ability.name}. ${ability.armed?'Armed for your next shot':active?`Active for ${Math.ceil(ability.activeRemaining)} seconds`:ability.ready?'Ready. Press E':`Ready in ${Math.ceil(ability.remaining)} seconds`}.${description}`);
+        const progress=active?ability.activeRemaining/Math.max(1,ability.duration??5):1-ability.remaining/Math.max(1,ability.cooldown);
+        nodes['ability-progress'].style.transform=`scaleX(${ability.ready||ability.armed?1:Math.max(0,Math.min(1,progress))})`;
       }
       write(nodes['view-label'],training?(next.walking?'Map':'Control'):tps?'Deploy':next.walking?'Map':'Control');write(nodes['picker-title'],training?'Test units':tps?'Allied units':'Your units');
       nodes.crosshair.hidden=!!next.overhead||!next.walking||next.building||!unit||open||!!decision;

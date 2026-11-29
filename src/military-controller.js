@@ -180,9 +180,12 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
         Object.assign(canvas.dataset,{playerRole:role(),matchTeams:String(world.gameplay.match.teams.length),matchPlayers:String(simulation.match.players.length),controlledUnit:unit?.id??'',controlledKind:unit?.kind??'',abilityReady:String(!!ability?.ready),abilityRemaining:String(ability?.remaining??0),abilityArmed:String(!!ability?.armed),abilityActive:String(ability?.activeRemaining??0)});
       }
       if(options.renderReady!==false)art.update(dt,{simulation,events,...options,selectedIds,ownerId,reducedMotion:reducedMotion?.matches});
-      const aimingUnit=simulation.controlledUnit(ownerId),showTrajectory=walking&&!transitioning&&!matchHud?.modal&&aimingUnit?.kind==='artillery';
+      const aimingUnit=simulation.controlledUnit(ownerId),ability=simulation.abilityState(ownerId);
+      const bombing=aimingUnit?.kind==='helicopter'&&(ability?.ready||ability?.activeRemaining>0);
+      const showTrajectory=walking&&!transitioning&&!matchHud?.modal&&(aimingUnit?.kind==='artillery'||bombing);
       const aimingPose=showTrajectory?{...aimingUnit,...art.poseFor?.(aimingUnit.id)}:aimingUnit;
-      trajectory.update(aimingPose,showTrajectory?simulation.aimPreview?.(ownerId,{pose:aimingPose}):null,showTrajectory);
+      const preview=showTrajectory?(bombing?simulation.bombPreview?.(ownerId,{pose:aimingPose}):simulation.aimPreview?.(ownerId,{pose:aimingPose})):null;
+      trajectory.update(aimingPose,bombing&&preview?{...preview,footprintOnly:true}:preview,showTrajectory);
       audio.update(dt,{events,units:simulation.units,...options,world,root:parent,paused:dt<=0||options.renderReady===false});
       let shieldedCount=0;for(const unit of own)if(selectedIds.has(unit.id)&&unit.shielded)shieldedCount++;
       const stock=settlement.game.resourcesAt();hud.update({resources:stock.resources,food:stock.food,counts,training,controlledKind:simulation.controlledUnit(ownerId)?.kind,visible:role()!=='tps',available:!transitioning,disabledReason:'Changing view',walking,selectedCount:selectedIds.size,

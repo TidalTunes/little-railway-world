@@ -1,10 +1,10 @@
 /** Shared ability definitions and projectile curves. The simulation and VFX
- * sample this exact local-space trajectory, including the missile helix. */
+ * sample this exact local-space trajectory, including gravity-driven bombs. */
 export const MILITARY_ABILITIES=Object.freeze({
-  soldier:Object.freeze({name:'Rapid fire',cooldown:15,duration:5,attackRate:3,spreadMultiplier:.3}),
-  tank:Object.freeze({name:'Piercing shot',cooldown:12,damageMultiplier:2}),
-  artillery:Object.freeze({name:'Barrage',cooldown:25,rounds:10,radius:7,launchInterval:.12}),
-  helicopter:Object.freeze({name:'Helix missiles',cooldown:18,rounds:2,speed:45,attack:7,splash:5,radius:.6,turns:3}),
+  soldier:Object.freeze({name:'Rapid fire',description:'Faster, steadier fire for 5 seconds.',cooldown:15,duration:5,attackRate:1.5,spreadMultiplier:.3}),
+  tank:Object.freeze({name:'Ram Rush',description:'Charge forward with half incoming damage. Steer into enemy vehicles to ram them.',cooldown:16,duration:3,speedMultiplier:1.7,damageMultiplier:.5,attack:8,shove:1.4}),
+  artillery:Object.freeze({name:'Barrage',description:'Your next shot fires a ten-shell bombardment.',cooldown:25,rounds:10,radius:7,launchInterval:.12}),
+  helicopter:Object.freeze({name:'Bombing Run',description:'Drop eight bombs along your flight path. Keep moving to spread the impacts.',cooldown:20,duration:4,rounds:8,launchInterval:.5,gravity:18,inertia:.45,attack:6,splash:4}),
 });
 export const MILITARY_CONTROL_BONUS=Object.freeze({health:3,speed:1.5});
 export function militaryProjectileLocalPoint(path,t,out={}){

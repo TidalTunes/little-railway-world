@@ -20,12 +20,14 @@ Directly controlling a unit gives it **3× maximum health and 1.5× movement spe
 
 | Unit | E ability | Cooldown |
 | --- | --- | --- |
-| Infantry | Five seconds of triple fire rate and tighter spread. | 15 seconds |
-| Tank | Arm a double-damage shot that pierces enemies and leaves a streak in the air. | 12 seconds |
+| Infantry | Rapid Fire: five seconds of 1.5× fire rate and tighter spread. | 15 seconds |
+| Tank | Ram Rush: a three-second armored charge. Steer into enemy vehicles to damage and shove them; incoming damage is halved. | 16 seconds |
 | Artillery | Arm a ten-shell bombardment spread over a wider area. | 25 seconds |
-| Helicopter | Launch two twisting explosive missiles along the weapon aim. | 18 seconds |
+| Helicopter | Bombing Run: drop eight gravity bombs over four seconds along the path you fly. A ground marker shows the next impact area. | 20 seconds |
 
-Cooldowns belong to each unit and persist when switching. Armed shots and active infantry boosts end when control is released. Autonomous troops keep their normal stats and weapons.
+Friendly health bars are green and enemies red. In ground view they fade between 40 and 55 units from your controlled body; in strategy view they fade between 100 and 140 units from the map focus. The controlled unit uses its HUD health display only.
+
+Cooldowns belong to each unit and persist when switching. Armed shots and active abilities end when control is released; already-launched projectiles finish their flight. Autonomous troops keep their normal stats and weapons.
 
 Units capture an enemy city by holding its boundary uncontested for **20 seconds**. Losing your last assigned city puts you in field mode. A captured city offers an available field teammate a command slot, restoring map view and economic control. Captured houses, stations and production change owner; personal inventories do not. A team wins after every team has established a city and only that team's cities remain.
 
@@ -119,7 +121,7 @@ Controls use colored icons and keycaps, with names on hover or focus and short p
 | `src/match-world.js` | Four-team island match, archived twelve-team Earth match, independent starting homes and normal opening resources. |
 | `src/match-state.js` | Team allegiance, exclusive unit possession, permanent field roles and captured-city command slots. |
 | `src/match-hud.js` / `src/match-hud.css` | Controlled health and ability cooldowns, unit handoffs, founding draw, role choices and capture offers. |
-| `src/military-abilities.js` | Direct-control bonuses, ability definitions and shared missile trajectory. |
+| `src/military-abilities.js` | Direct-control bonuses, ability definitions and shared projectile trajectories. |
 | `src/island-world.js` / `src/world-presets.js` | Compact flat island and launch selection; geographic presets load only when requested. |
 | `src/earth-world.js` / `src/earth-ranges.js` | Complete Earth preset, 96 source cities, continental circuits, polar ice, and global mountain ranges. |
 | `src/world-surface.js` / `src/surface-shell.js` | Geographic sphere mapping, local tangent frames, curved geometry, and closed ocean shell. |

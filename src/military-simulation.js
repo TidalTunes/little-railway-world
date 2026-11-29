@@ -71,6 +71,22 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
       crushedScenery.add(id);event({type:'scenery-crushed',unitId:unit.id,ownerId:unit.ownerId,itemId:id,placement:item,position:{x:item.x,y:item.y??surfaceAt(item.x,item.z).height,z:item.z},heading:Math.atan2(travel.x,travel.z)});
     }
   }
+  const ramActive=unit=>unit.kind==='tank'&&unit.humanControlled&&unit.abilityActiveUntil>elapsed;
+  function ramAlongTankPath(unit,next){
+    const step=distance(unit,next),travel=delta(unit,next),length=Math.max(step,1e-9),dx=travel.x/length,dz=travel.z/length,spec=MILITARY_ABILITIES.tank;
+    for(const other of spatial.query(unit,step+unit.radius+2)){
+      if(other.hp<=0||allied(unit.ownerId,other.ownerId)||!['tank','artillery'].includes(other.kind)||!tankSweepHit(unit,unit,next,other,other.radius+.35,other.y,other.y+unitRules[other.kind].height))continue;
+      const fresh=!unit.ramHitIds.has(other.id);
+      if(fresh){unit.ramHitIds.add(other.id);damage(other,spec.attack,{cause:'ram'});stats.hits++;event({type:'ram-impact',unitId:unit.id,ownerId:unit.ownerId,kind:'tank',targetId:other.id,position:{x:other.x,y:other.y+.5,z:other.z},heading:unit.heading});}
+      if(other.hp<=0)continue;
+      const relative=delta(next,other),along=relative.x*dx+relative.z*dz,side=relative.x*dz-relative.z*dx,separation=unit.radius+other.radius+.05;
+      const amount=Math.max(fresh?spec.shove:0,Math.sqrt(Math.max(0,separation*separation-side*side))-along),pushed=offset(other,dx*amount,dz*amount);
+      // A ram never pushes a vehicle through a building, another unit or a
+      // shoreline. Blocked victims take the impact but keep their collider.
+      const occupied=spatial.query(other,amount+other.radius+2).some(candidate=>candidate!==unit&&movementBlockedBy(other,candidate)&&distance(candidate,pushed)<candidate.radius+other.radius+.035);
+      if(amount>0&&!occupied&&navigation.segment(other,pushed,other.radius,false,other.kind==='tank')){const from={x:other.x,y:other.y,z:other.z};other.x=pushed.x;other.z=pushed.z;other.y=surfaceAt(pushed.x,pushed.z).height;other.speed=other.driveSpeed=0;if(other.kind==='tank')crushAlongTankPath(other,from,pushed);}
+    }
+  }
   function localPoint(origin,point,height=point.y??0){
     if(!world.surface)return{x:point.x-origin.x,y:height-origin.y,z:point.z-origin.z};
     const e=surfaceFrame(world,origin.x,origin.z,frameScratch).elements,v=surfacePoint(world,point.x,height,point.z,pointScratch).sub(surfacePoint(world,origin.x,origin.y,origin.z,originScratch));
@@ -86,7 +102,8 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   const teamId=ownerId=>match.player(ownerId)?.teamId??playerTeams.get(ownerId)??ownerId,allied=(a,b)=>teamId(a)===teamId(b);
   const random=randomSource(seed),units=[],lookup=new Map(),events=[],projectiles=[],navigation=createMilitaryNavigation(world,{surfaceAt,getPlacements});
   let elapsed=0,accumulator=0,membershipRevision=0,nextId=1,nextProjectileId=1,disposed=false,spatial=createMilitarySpatial(world),zones=[],refreshAt=-1,routeBudget=0;
-  const humanControllers=new Set(),pendingShots=[];
+  const humanControllers=new Set(),pendingShots=[];let reservedBombs=0;
+  const projectileLoad=()=>projectiles.length+pendingShots.length+reservedBombs;
   const bots=new Map(),directInputs=new Map(),captures=new Map(),training=world.gameplay?.training,trainingFixtures=new Map(),trainingRespawns=new Map(),trainingPlayerRespawns=new Map();let botCursor=0,captureAt=0,respawnAt=0;
   for(const fixture of training?.units??[])if(fixture?.id&&fixture.ownerId&&unitRules[fixture.kind]&&finitePoint(fixture)&&!trainingFixtures.has(fixture.id))trainingFixtures.set(fixture.id,{...fixture});
   const stats={shots:0,hits:0,kills:0,spawned:0,damage:0,shieldedDamage:0,targetChecks:0,steps:0,droppedTime:0};
@@ -149,7 +166,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const maxHp=unitRules[unit.kind].health*(enabled?MILITARY_CONTROL_BONUS.health:1);
     if(maxHp!==unit.maxHp){unit.hp=unit.hp/unit.maxHp*maxHp;unit.maxHp=maxHp;}
     unit.humanControlled=!!enabled;
-    if(!enabled){unit.abilityActiveUntil=0;unit.abilityArmed=false;}
+    if(!enabled){reservedBombs-=unit.bombsRemaining??0;unit.bombsRemaining=0;unit.ramHitIds=null;unit.abilityActiveUntil=0;unit.abilityArmed=false;}
   }
   const speedMultiplier=unit=>unit.humanControlled?MILITARY_CONTROL_BONUS.speed:1;
   function setHumanControl(playerId,enabled=true){
@@ -158,16 +175,17 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const unit=controlledUnit(playerId);if(unit)controlBonus(unit,enabled&&!unit.botDriver);return{ok:true,unit};
   }
   function abilityState(playerId){
-    const unit=controlledUnit(playerId);if(!unit||unit.hp<=0)return null;const spec=MILITARY_ABILITIES[unit.kind],remaining=Math.max(0,unit.abilityReadyAt-elapsed),activeRemaining=Math.max(0,unit.abilityActiveUntil-elapsed);
-    return{kind:unit.kind,name:spec.name,cooldown:spec.cooldown,remaining,activeRemaining,armed:unit.abilityArmed,ready:unit.humanControlled&&remaining<=0&&!unit.abilityArmed,enabled:unit.humanControlled};
+    const unit=controlledUnit(playerId);if(!unit||unit.hp<=0)return null;const spec=MILITARY_ABILITIES[unit.kind],remaining=unit.abilityReadyAt>elapsed+1e-8?unit.abilityReadyAt-elapsed:0,activeRemaining=unit.abilityActiveUntil>elapsed+1e-8?unit.abilityActiveUntil-elapsed:0;
+    return{kind:unit.kind,name:spec.name,description:spec.description,duration:spec.duration??0,cooldown:spec.cooldown,remaining,activeRemaining,armed:unit.abilityArmed,ready:unit.humanControlled&&remaining<=0&&activeRemaining<=0&&!unit.abilityArmed,enabled:unit.humanControlled};
   }
   function activateAbility(playerId){
     const unit=controlledUnit(playerId);if(!unit||unit.hp<=0||!unit.humanControlled||unit.botDriver)return{ok:false,code:'not-controlled'};
     const state=abilityState(playerId);if(!state.ready)return{ok:false,code:'ability-cooldown',...state};
-    const spec=MILITARY_ABILITIES[unit.kind];if(unit.kind==='helicopter'&&projectiles.length+pendingShots.length+2>MILITARY_RULES.maxProjectiles)return{ok:false,code:'projectile-limit'};
+    const spec=MILITARY_ABILITIES[unit.kind];if(unit.kind==='helicopter'&&projectileLoad()+spec.rounds>MILITARY_RULES.maxProjectiles)return{ok:false,code:'projectile-limit'};
     unit.abilityReadyAt=elapsed+spec.cooldown;
     if(unit.kind==='soldier'){unit.abilityActiveUntil=elapsed+spec.duration;unit.nextShotAt=Math.min(unit.nextShotAt,elapsed+unitRules.soldier.interval/spec.attackRate);}
-    else if(unit.kind==='helicopter')launchHelix(unit);
+    else if(unit.kind==='tank'){unit.abilityActiveUntil=elapsed+spec.duration;unit.ramHitIds=new Set();unit.driveSpeed=Math.max(unit.driveSpeed,unitRules.tank.speed*speedMultiplier(unit)*.5);}
+    else if(unit.kind==='helicopter'){unit.abilityActiveUntil=elapsed+spec.duration;unit.bombsRemaining=spec.rounds;reservedBombs+=spec.rounds;unit.nextBombAt=elapsed;dropBombs(unit);}
     else unit.abilityArmed=true;
     event({type:'ability',unitId:unit.id,ownerId:unit.ownerId,kind:unit.kind,...abilityState(playerId)});return{ok:true,...abilityState(playerId)};
   }
@@ -250,11 +268,15 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     // The treads steer the hull independently of the sightline. Reversing
     // brakes through zero; it never asks the chassis to turn around.
     turnChassis(unit,unit.heading-input.right*motion.turnRate*dt,dt);
-    const target=input.forward*spec.speed*speedMultiplier(unit),current=unit.driveSpeed??0,reversing=current*target<0;
-    unit.driveSpeed=militaryApproach(current,reversing?0:target,(reversing||Math.abs(target)<Math.abs(current)?motion.braking:motion.acceleration)*dt);
+    const rushing=ramActive(unit),throttle=rushing?1+Math.min(0,input.forward)*.5:input.forward;
+    const target=throttle*spec.speed*speedMultiplier(unit)*(rushing?MILITARY_ABILITIES.tank.speedMultiplier:1),current=unit.driveSpeed??0,reversing=current*target<0;
+    unit.driveSpeed=militaryApproach(current,reversing?0:target,(reversing||Math.abs(target)<Math.abs(current)?motion.braking:rushing?10:motion.acceleration)*dt);
     const step=unit.driveSpeed*dt,next=offset(unit,Math.sin(unit.heading)*step,Math.cos(unit.heading)*step);
-    const blocked=spatial.query(unit,unit.radius+2).some(other=>movementBlockedBy(unit,other)&&distance(other,next)<unit.radius+other.radius+.035);
-    if(Math.abs(step)>.0001&&!blocked&&navigation.segment(unit,next,unit.radius,false,true)){const from={x:unit.x,y:unit.y,z:unit.z};unit.x=next.x;unit.z=next.z;unit.y=surfaceAt(unit.x,unit.z).height;crushAlongTankPath(unit,from,next);unit.moving=true;}
+    const clear=navigation.segment(unit,next,unit.radius,false,true);
+    const fixedBlocker=spatial.query(unit,unit.radius+Math.abs(step)+2).some(other=>movementBlockedBy(unit,other)&&!(rushing&&!allied(unit.ownerId,other.ownerId)&&['tank','artillery'].includes(other.kind))&&distance(other,next)<unit.radius+other.radius+.035);
+    if(rushing&&step>0&&clear&&!fixedBlocker)ramAlongTankPath(unit,next);
+    const blocked=spatial.query(unit,unit.radius+Math.abs(step)+2).some(other=>movementBlockedBy(unit,other)&&distance(other,next)<unit.radius+other.radius+.035);
+    if(Math.abs(step)>.0001&&!blocked&&clear){const from={x:unit.x,y:unit.y,z:unit.z};unit.x=next.x;unit.z=next.z;unit.y=surfaceAt(unit.x,unit.z).height;crushAlongTankPath(unit,from,next);unit.moving=true;}
     else if(Math.abs(step)>.0001)unit.driveSpeed=0;
     unit.speed=Math.abs(unit.driveSpeed);unit.y=surfaceAt(unit.x,unit.z).height;
   }
@@ -310,9 +332,8 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const spec=unitRules[unit.kind],weapon=MILITARY_WEAPONS[unit.kind],aimAt=inputAimPoint(unit,input),solution=aimAt?weaponSolution(unit,aimAt):null,muzzle=getMilitaryMuzzle({...unit,x:0,y:0,z:0});
     const forward=spread?spreadForward(getMilitaryForward(unit),unit.kind==='soldier'?(input.aim?spec.aimSpread:spec.spread)*(unit.abilityActiveUntil>elapsed?MILITARY_ABILITIES.soldier.spreadMultiplier:1):0):getMilitaryForward(unit),flat=Math.max(.001,Math.hypot(forward.x,forward.z));
     let target=null,travel=spec.range,arcHeight=0;
-    const piercing=unit.humanControlled&&unit.kind==='tank'&&unit.abilityArmed;
-    if(solution&&unit.kind!=='artillery'&&!weapon.fixed&&!piercing)travel=Math.min(travel,Math.hypot(solution.to.x-muzzle.x,solution.to.y-muzzle.y,solution.to.z-muzzle.z));
-    if(unit.kind!=='artillery'&&!piercing)({target,travel}=directHit(unit,muzzle,forward,travel));
+    if(solution&&unit.kind!=='artillery'&&!weapon.fixed)travel=Math.min(travel,Math.hypot(solution.to.x-muzzle.x,solution.to.y-muzzle.y,solution.to.z-muzzle.z));
+    if(unit.kind!=='artillery')({target,travel}=directHit(unit,muzzle,forward,travel));
     let horizontal=travel*flat;
     if(unit.kind==='artillery'){horizontal=Math.min(spec.range,solution?Math.hypot(solution.to.x-muzzle.x,solution.to.z-muzzle.z):spec.range);const duration=horizontal/(ARTILLERY_BALLISTICS.muzzleSpeed*flat);arcHeight=ARTILLERY_BALLISTICS.gravity*duration*duration/8;}
     const valid=(solution?.valid??true)&&!outsideArtilleryRange(unit,input)&&(!aimAt||distance(unit,aimAt)>=(spec.minRange??0));
@@ -327,7 +348,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
       unit.pitch=militaryApproach(unit.pitch,clamp(pitch,weapon.bodyMinPitch,weapon.bodyMaxPitch)*flightAttitude(unit),weapon.bodyPitchRate*dt);unit.aimYaw=unit.elevation=0;
       // A fixed gun fires immediately along the actual airframe, including
       // during turns. It never silently waits for a hidden weapon servo.
-      if(!trigger||elapsed<unit.nextShotAt)return;
+      if(!trigger||elapsed+1e-8<unit.nextShotAt)return;
       const plan=manualShot(unit,input,{spread:true});shoot(unit,plan.target,plan.shot,true);return;
     }
     const requestedYaw=solution?.yaw??militaryAngle(input.aimYaw-unit.heading),requestedElevation=solution?.elevation??input.aimPitch;
@@ -336,7 +357,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     unit.aimYaw=militaryTurn(unit.aimYaw,clamp(yaw,-weapon.yawLimit,weapon.yawLimit),weapon.yawRate*dt);
     unit.elevation=militaryApproach(unit.elevation,clamp(elevation,weapon.minElevation,weapon.maxElevation),weapon.elevationRate*dt);
     if(solution?.valid===false||outsideArtilleryRange(unit,input)||aimAt&&distance(unit,aimAt)<(unitRules[unit.kind].minRange??0)){unit.triggerQueuedUntil=0;return;}
-    if(!trigger||elapsed<unit.nextShotAt||Math.abs(militaryAngle(yaw-unit.aimYaw))>weapon.tolerance||Math.abs(elevation-unit.elevation)>weapon.tolerance)return;
+    if(!trigger||elapsed+1e-8<unit.nextShotAt||Math.abs(militaryAngle(yaw-unit.aimYaw))>weapon.tolerance||Math.abs(elevation-unit.elevation)>weapon.tolerance)return;
     const plan=manualShot(unit,input,{spread:true});if(plan.valid)shoot(unit,plan.target,plan.shot,true);else unit.triggerQueuedUntil=0;
   }
   function aimPreview(playerId,{pose}={}){
@@ -458,32 +479,41 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const from=chartPoint(unit,localFrom),to=chartPoint(unit,localTo);duration??=spec.projectileSpeed?Math.max(.025,length/spec.projectileSpeed):{shell:.7,rocket:.8}[spec.projectile]??.3;
     return{from,to,localFrom,localTo,forward,arcHeight,blocked,duration};
   }
-  function enqueueShot(unit,path,{target=null,hit=true,ability,projectile=unitRules[unit.kind].projectile,attack=unitRules[unit.kind].attack,splash=unitRules[unit.kind].splash,delay=0,progressive=false}={}){
+  function enqueueShot(unit,path,{target=null,hit=true,ability,projectile=unitRules[unit.kind].projectile,attack=unitRules[unit.kind].attack,splash=unitRules[unit.kind].splash,delay=0,progressive=false,muzzle=true}={}){
     const projectileId=`military-shot-${nextProjectileId++}`,surfaceOrigin={x:unit.x,y:unit.y,z:unit.z},shot={projectileId,ownerId:unit.ownerId,kind:unit.kind,projectile,ability,targetId:target?.id??null,position:path.to,hit,attack,splash,path,surfaceOrigin,progressive,progress:0,hitIds:progressive?new Set():null};
-    const visual={type:'shot',projectileId,unitId:unit.id,ownerId:unit.ownerId,kind:unit.kind,projectile,ability,shotSequence:unit.shotSequence++,hit,...path,surfaceOrigin,localForward:path.forward};
+    const visual={type:'shot',projectileId,unitId:unit.id,ownerId:unit.ownerId,kind:unit.kind,projectile,ability,shotSequence:unit.shotSequence++,hit,muzzle,...path,surfaceOrigin,localForward:path.forward};
     const launch={at:elapsed+delay,shot,visual};if(delay)pendingShots.push(launch);else launchShot(launch);
   }
   function launchShot({shot,visual}){shot.launchedAt=elapsed;shot.at=elapsed+shot.path.duration;projectiles.push(shot);event(visual);stats.shots++;}
   function launchPendingShots(){for(let i=pendingShots.length-1;i>=0;i--)if(pendingShots[i].at<=elapsed+1e-8){launchShot(pendingShots[i]);pendingShots.splice(i,1);}}
-  function launchHelix(unit){
-    const spec=MILITARY_ABILITIES.helicopter,forward=getMilitaryForward({...unit,shotSequence:0});
-    // The paired missiles follow the airframe's real fixed weapon direction.
-    // Their shared centreline is not steered toward an off-axis crosshair.
-    const central={...forward};
-    // Derive the centreline from both fixed guns, which also respects pitch/roll.
-    const other=getMilitaryForward({...unit,shotSequence:1}),norm=Math.hypot(forward.x+other.x,forward.y+other.y,forward.z+other.z);
-    central.x=(forward.x+other.x)/norm;central.y=(forward.y+other.y)/norm;central.z=(forward.z+other.z)/norm;
-    const range=unitRules.helicopter.range,localCenter=getMilitaryMuzzle({...unit,x:0,y:0,z:0,shotSequence:0}),opposite=getMilitaryMuzzle({...unit,x:0,y:0,z:0,shotSequence:1});
-    const localTo={x:(localCenter.x+opposite.x)*.5+central.x*range,y:(localCenter.y+opposite.y)*.5+central.y*range,z:(localCenter.z+opposite.z)*.5+central.z*range};
-    for(let i=0;i<2;i++){
-      const localFrom=i?opposite:localCenter,path={localFrom:{...localFrom},localTo:{...localTo},from:chartPoint(unit,localFrom),to:chartPoint(unit,localTo),forward:{...central},arcHeight:0,duration:range/spec.speed,helixPhase:i*Math.PI,helixRadius:spec.radius,helixTurns:spec.turns};
-      enqueueShot(unit,path,{ability:'helix',projectile:'helix',attack:spec.attack,splash:spec.splash,progressive:true});
+  // Gravity is independent of distance and altitude. The same parabola is
+  // used by the ground marker, authoritative collision sweep and visual.
+  function bombTrajectory(unit){
+    const spec=MILITARY_ABILITIES.helicopter,localFrom={x:0,y:.28,z:0},vx=(unit.velocityX??0)*spec.inertia,vz=(unit.velocityZ??0)*spec.inertia;
+    const pointAt=time=>({x:localFrom.x+vx*time,y:localFrom.y-spec.gravity*time*time*.5,z:localFrom.z+vz*time});
+    let duration=3.5,previous=localFrom,blocked=false;
+    for(let i=1;i<=70;i++){
+      const time=i*.05,next=pointAt(time),dx=next.x-previous.x,dy=next.y-previous.y,dz=next.z-previous.z,length=Math.hypot(dx,dy,dz),allowed=shotObstruction(unit,previous,{x:dx/length,y:dy/length,z:dz/length},length);
+      if(allowed<length-.000001){duration=(i-1)*.05+.05*allowed/length;blocked=true;break;}previous=next;
     }
-    unit.lastShotAt=elapsed;
+    duration=Math.max(.001,duration);const localTo=pointAt(duration),from=chartPoint(unit,localFrom),to=chartPoint(unit,localTo);
+    return{from,to,localFrom,localTo,forward:{x:0,y:-1,z:0},arcHeight:spec.gravity*duration*duration/8,duration,blocked};
+  }
+  function bombPreview(playerId,{pose}={}){
+    const unit=controlledUnit(playerId);if(!unit||unit.hp<=0||unit.kind!=='helicopter'||!unit.humanControlled)return null;
+    const path=bombTrajectory({...unit,...pose});return{...path,splash:MILITARY_ABILITIES.helicopter.splash,valid:path.blocked,range:0};
+  }
+  function dropBombs(unit){
+    if(!unit.humanControlled||unit.hp<=0||!unit.bombsRemaining)return;
+    const spec=MILITARY_ABILITIES.helicopter;
+    while(unit.bombsRemaining&&unit.nextBombAt<=elapsed+1e-8){
+      unit.bombsRemaining--;reservedBombs--;unit.nextBombAt+=spec.launchInterval;
+      enqueueShot(unit,bombTrajectory(unit),{ability:'bombing-run',projectile:'bomb',attack:spec.attack,splash:spec.splash,progressive:true,muzzle:false});
+    }
   }
   function shoot(unit,target,solution,manual=false){
-    const spec=unitRules[unit.kind],special=manual&&unit.humanControlled&&unit.abilityArmed,ability=special?(unit.kind==='tank'?'piercing':unit.kind==='artillery'?'barrage':null):null,count=ability==='barrage'?MILITARY_ABILITIES.artillery.rounds:1;
-    if(projectiles.length+pendingShots.length+count>MILITARY_RULES.maxProjectiles)return;
+    const spec=unitRules[unit.kind],special=manual&&unit.humanControlled&&unit.abilityArmed,ability=special&&unit.kind==='artillery'?'barrage':null,count=ability==='barrage'?MILITARY_ABILITIES.artillery.rounds:1;
+    if(projectileLoad()+count>MILITARY_RULES.maxProjectiles)return;
     const path=shotTrajectory(unit,solution,manual),hit=!path.blocked&&(manual||unit.shotPlan?.hit);if(path.blocked)target=null;
     if(ability==='barrage'){
       const burst=MILITARY_ABILITIES.artillery,rotation=random()*Math.PI*2;
@@ -493,14 +523,14 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
         const aimAt={...point,y:surfaceAt(point.x,point.z).height},aim=weaponSolution(unit,aimAt),pose={...unit,aimYaw:aim.yaw,elevation:aim.elevation},trajectory=shotTrajectory(pose,aim,true);
         enqueueShot(unit,trajectory,{ability,projectile:'arc',delay:i*burst.launchInterval,splash:spec.splash});
       }
-    }else enqueueShot(unit,path,{target,hit,ability,projectile:ability??spec.projectile,attack:spec.attack*(ability==='piercing'?MILITARY_ABILITIES.tank.damageMultiplier:1),splash:ability==='piercing'?0:spec.splash,progressive:ability==='piercing'});
+    }else enqueueShot(unit,path,{target,hit});
     if(ability)unit.abilityArmed=false;
     unit.lastShotAt=elapsed;unit.triggerQueuedUntil=0;const interval=spec.interval/(unit.kind==='soldier'&&unit.abilityActiveUntil>elapsed?MILITARY_ABILITIES.soldier.attackRate:1);
     unit.nextShotAt=(elapsed-unit.nextShotAt<interval?unit.nextShotAt:elapsed)+interval;unit.shotPlan=null;
   }
-  function damage(unit,amount,{ignoreShield=false,cause}={}){const reduced=!ignoreShield&&shielded(unit),applied=amount*(reduced?MILITARY_RULES.shieldMultiplier:1);unit.hp=Math.max(0,unit.hp-applied);stats.damage+=applied;if(reduced)stats.shieldedDamage+=amount-applied;
-    event({type:'damage',unitId:unit.id,amount:applied,shielded:reduced,...(cause?{cause}:{})});if(unit.hp<=0&&unit.active){controlBonus(unit,false);unit.active=false;stats.kills++;event({type:'destroyed',unitId:unit.id,kind:unit.kind,ownerId:unit.ownerId,position:{x:unit.x,y:unit.y,z:unit.z},heading:unit.heading,aimYaw:unit.aimYaw,groundY:unit.groundY??surfaceAt(unit.x,unit.z).height,...(cause?{cause}:{})});}}
-  function resolveImpact(shot,position=shot.position,{terminal=true,directTarget=null}={}){
+  function damage(unit,amount,{ignoreShield=false,cause}={}){const reduced=!ignoreShield&&shielded(unit),armored=ramActive(unit),applied=amount*(reduced?MILITARY_RULES.shieldMultiplier:1)*(armored?MILITARY_ABILITIES.tank.damageMultiplier:1);unit.hp=Math.max(0,unit.hp-applied);stats.damage+=applied;if(reduced||armored)stats.shieldedDamage+=amount-applied;
+    event({type:'damage',unitId:unit.id,amount:applied,shielded:reduced,armored,...(cause?{cause}:{})});if(unit.hp<=0&&unit.active){controlBonus(unit,false);unit.active=false;stats.kills++;event({type:'destroyed',unitId:unit.id,kind:unit.kind,ownerId:unit.ownerId,position:{x:unit.x,y:unit.y,z:unit.z},heading:unit.heading,aimYaw:unit.aimYaw,groundY:unit.groundY??surfaceAt(unit.x,unit.z).height,...(cause?{cause}:{})});}}
+  function resolveImpact(shot,position=shot.position,{terminal=true,directTarget=null,flightProgress}={}){
     let hits=0;
     if(shot.splash>0){for(const target of spatial.query(position,shot.splash+1)){
       if(target.hp<=0||allied(target.ownerId,shot.ownerId))continue;const range=Math.hypot(distance(target,position),target.y+unitRules[target.kind].height*.55-position.y);
@@ -509,7 +539,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     }}else{
       const target=directTarget??lookup.get(shot.targetId);if((shot.hit||directTarget)&&target?.hp>0&&!allied(target.ownerId,shot.ownerId)&&(directTarget||Math.hypot(distance(target,position),target.y+unitRules[target.kind].height*.5-position.y)<target.radius+.8)){damage(target,shot.attack);hits++;}
     }
-    stats.hits+=hits;event({type:'impact',projectileId:shot.projectileId,projectile:shot.projectile,ability:shot.ability,kind:shot.kind,position,localPosition:localPoint(shot.surfaceOrigin,position,position.y),splash:shot.splash,hit:hits>0,terminal});
+    stats.hits+=hits;event({type:'impact',projectileId:shot.projectileId,projectile:shot.projectile,ability:shot.ability,kind:shot.kind,position,localPosition:localPoint(shot.surfaceOrigin,position,position.y),splash:shot.splash,hit:hits>0,terminal,...(flightProgress!==undefined?{flightProgress}:{})});
   }
   function projectileContacts(shot,from,to){
     const dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,length=Math.hypot(dx,dy,dz),center=chartPoint(shot.surfaceOrigin,{x:(from.x+to.x)*.5,y:(from.y+to.y)*.5,z:(from.z+to.z)*.5}),contacts=[];
@@ -526,19 +556,19 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   }
   function advanceProjectile(shot){
     const end=Math.min(1,(elapsed-shot.launchedAt)/shot.path.duration),begin=shot.progress;if(end<=begin)return false;
-    const length=Math.hypot(shot.path.localTo.x-shot.path.localFrom.x,shot.path.localTo.y-shot.path.localFrom.y,shot.path.localTo.z-shot.path.localFrom.z),steps=shot.ability==='helix'?Math.max(1,Math.ceil((end-begin)*length/.4)):1;
+    const length=Math.hypot(shot.path.localTo.x-shot.path.localFrom.x,shot.path.localTo.y-shot.path.localFrom.y,shot.path.localTo.z-shot.path.localFrom.z),steps=shot.path.arcHeight||shot.path.helixRadius?Math.max(1,Math.ceil((end-begin)*length/.4)):1;
     let from=militaryProjectileLocalPoint(shot.path,begin,{});
     for(let i=1;i<=steps;i++){
       const t=begin+(end-begin)*i/steps,to=militaryProjectileLocalPoint(shot.path,t,{}),dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,segment=Math.hypot(dx,dy,dz),allowed=shotObstruction(shot.surfaceOrigin,from,{x:dx/segment,y:dy/segment,z:dz/segment},segment),fraction=allowed/segment;
       for(const contact of projectileContacts(shot,from,to)){
         if(contact.t>fraction+1e-7)break;const point=chartPoint(shot.surfaceOrigin,{x:from.x+dx*contact.t,y:from.y+dy*contact.t,z:from.z+dz*contact.t});shot.hitIds.add(contact.target.id);
-        resolveImpact(shot,point,{terminal:shot.ability!=='piercing',directTarget:contact.target});
+        resolveImpact(shot,point,{terminal:shot.ability!=='piercing',directTarget:contact.target,flightProgress:begin+(end-begin)*((i-1)+contact.t)/steps});
         if(shot.ability!=='piercing')return true;
       }
-      if(allowed<segment-.0001){resolveImpact(shot,chartPoint(shot.surfaceOrigin,{x:from.x+dx*fraction,y:from.y+dy*fraction,z:from.z+dz*fraction}));return true;}
+      if(allowed<segment-.0001){resolveImpact(shot,chartPoint(shot.surfaceOrigin,{x:from.x+dx*fraction,y:from.y+dy*fraction,z:from.z+dz*fraction}),{flightProgress:begin+(end-begin)*((i-1)+fraction)/steps});return true;}
       from=to;
     }
-    shot.progress=end;if(end>=1){resolveImpact(shot,chartPoint(shot.surfaceOrigin,from));return true;}return false;
+    shot.progress=end;if(end>=1){resolveImpact(shot,chartPoint(shot.surfaceOrigin,from),{flightProgress:1});return true;}return false;
   }
   function impacts(){for(let i=projectiles.length-1;i>=0;i--){const shot=projectiles[i];if(shot.progressive){if(advanceProjectile(shot))projectiles.splice(i,1);continue;}if(shot.at>elapsed)continue;projectiles.splice(i,1);resolveImpact(shot);}}
   function turnChassis(unit,target,dt){
@@ -713,6 +743,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
         const side=unit.velocityX*Math.cos(unit.heading)-unit.velocityZ*Math.sin(unit.heading);
         unit.roll=militaryApproach(unit.roll,clamp(-side/unitRules.helicopter.speed*.28-unit.turnVelocity*unit.speed*.012,-.32,.32)*flightAttitude(unit),1.4*dt);
       }
+      if(unit.kind==='helicopter')dropBombs(unit);
       if(controller&&!unit.botDriver){if(elapsed>=(unit.externalUntil??0))manualAim(unit,input,dt);}else aim(unit,unit._fireTarget&&inRange(unit,unit._fireTarget)?unit._fireTarget:null,dt);
       if(unit.kind==='tank'||unit.kind==='artillery'){
         const width=unit.kind==='tank'?.84:.65,turn=militaryAngle(unit.heading-oldHeading),forward=travelled.x*Math.sin(unit.heading)+travelled.z*Math.cos(unit.heading),left=forward+width*turn,right=forward-width*turn;
@@ -724,8 +755,8 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     updateRespawns();
   }
   refresh();for(const player of match.players)spawnPlayer(player.id);for(const fixture of trainingFixtures.values())if(!spawnTrainingFixture(fixture))trainingRespawns.set(fixture.id,elapsed+.25);
-  return{units,buy,command,match,aimPreview,spawnPlayer,syncPlayerAvatar,possess,release,controlledUnit,setHumanControl,activateAbility,abilityState,setDirectControl,control:setDirectControl,setRole:(playerId,role)=>match.setRole(playerId,role),inviteCity,acceptCity,declineCity:(playerId,id)=>match.declineCity(playerId,id),allied,
+  return{units,buy,command,match,aimPreview,bombPreview,spawnPlayer,syncPlayerAvatar,possess,release,controlledUnit,setHumanControl,activateAbility,abilityState,setDirectControl,control:setDirectControl,setRole:(playerId,role)=>match.setRole(playerId,role),inviteCity,acceptCity,declineCity:(playerId,id)=>match.declineCity(playerId,id),allied,
     get captures(){return [...captures.values()];},update(dt){if(disposed||!Number.isFinite(dt)||dt<=0)return;const accepted=Math.min(dt,.5);stats.droppedTime+=dt-accepted;accumulator+=accepted;while(accumulator+1e-9>=MILITARY_RULES.step){accumulator-=MILITARY_RULES.step;tick(MILITARY_RULES.step);}},
-    drainEvents(){return events.splice(0);},get membershipRevision(){return membershipRevision;},get elapsed(){return elapsed;},get spawnZones(){return zones;},get stats(){return{...stats,units:units.length,projectiles:projectiles.length+pendingShots.length,pendingProjectiles:pendingShots.length,events:events.length,navigation:navigation.stats};},
-    dispose(){if(disposed)return;disposed=true;units.length=0;lookup.clear();events.length=0;projectiles.length=0;pendingShots.length=0;humanControllers.clear();bots.clear();directInputs.clear();captures.clear();trainingFixtures.clear();trainingRespawns.clear();trainingPlayerRespawns.clear();shotBodies.clear();shotPlacements=null;flightBodies.clear();flightPlacements=null;crushBodies.clear();crushedScenery.clear();crushPlacements=null;match.dispose();navigation.dispose();}};
+    drainEvents(){return events.splice(0);},get membershipRevision(){return membershipRevision;},get elapsed(){return elapsed;},get spawnZones(){return zones;},get stats(){return{...stats,units:units.length,projectiles:projectileLoad(),pendingProjectiles:pendingShots.length+reservedBombs,events:events.length,navigation:navigation.stats};},
+    dispose(){if(disposed)return;disposed=true;units.length=0;lookup.clear();events.length=0;projectiles.length=0;pendingShots.length=0;reservedBombs=0;humanControllers.clear();bots.clear();directInputs.clear();captures.clear();trainingFixtures.clear();trainingRespawns.clear();trainingPlayerRespawns.clear();shotBodies.clear();shotPlacements=null;flightBodies.clear();flightPlacements=null;crushBodies.clear();crushedScenery.clear();crushPlacements=null;match.dispose();navigation.dispose();}};
 }

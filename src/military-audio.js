@@ -245,6 +245,8 @@ export function createMilitaryAudio({canvas,parent=canvas?.parentElement,control
     }
   }
   function eventSound(event){
+    if(event.type==='shot'&&event.projectile==='bomb')return{kind:'cannon',position:event.from,priority:2,pitch:1.3,volume:.15};
+    if(event.type==='ram-impact')return{kind:'impact',position:event.position,priority:3,pitch:1.1,volume:.6};
     if(event.type==='shot'&&event.projectile==='helix')return{kind:'rocket',position:event.from,priority:3};
     if(event.type==='shot')return{kind:{soldier:'rifle',tank:'cannon',artillery:'howitzer',helicopter:'machinegun'}[event.kind],position:event.from,priority:event.kind==='soldier'||event.kind==='helicopter'?1:3};
     // A wreck uses the familiar shell explosion with lower resonances and a
@@ -253,7 +255,7 @@ export function createMilitaryAudio({canvas,parent=canvas?.parentElement,control
     // of the same type instead of piling two booms onto a fatal hit.
     if(event.type==='destroyed')return{kind:{tank:'impact',artillery:'blast',helicopter:'impact'}[event.kind],position:event.position,priority:4,pitch:.78,volume:1.07};
     if(event.type==='impact'){
-      if(event.projectile==='helix')return{kind:'impact',position:event.position,priority:3};
+      if(event.projectile==='helix'||event.projectile==='bomb')return{kind:'impact',position:event.position,priority:3};
       if(event.kind==='soldier'&&!event.hit)return null;
       return{kind:{soldier:'hitmarker',helicopter:'ricochet',tank:'impact',artillery:'blast'}[event.kind],position:event.position,priority:event.kind==='tank'||event.kind==='artillery'?3:2};
     }

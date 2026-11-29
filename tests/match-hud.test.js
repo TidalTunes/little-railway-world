@@ -86,8 +86,21 @@ test('ability control shows ready, active, armed and cooling states without open
     assert.equal(nodes['ability-state'].textContent,'5s active');assert.equal(nodes.ability.dataset.state,'active');assert.equal(nodes.ability.disabled,true);nodes.ability.click();assert.equal(calls.length,1);
     hud.update(.016,{...state,ability:{...ability,ready:false,remaining:7.5}});
     assert.equal(nodes.ability.dataset.state,'cooldown');assert.equal(nodes['ability-state'].textContent,'8s');assert.equal(nodes['ability-progress'].style.transform,'scaleX(0.5)');
-    hud.update(.016,{...state,ability:{...ability,kind:'tank',name:'Piercing shot',ready:false,armed:true,remaining:12}});
+    hud.update(.016,{...state,ability:{...ability,kind:'artillery',name:'Barrage',ready:false,armed:true,remaining:25}});
     assert.equal(nodes.ability.dataset.state,'armed');assert.equal(nodes['ability-state'].textContent,'Next shot');assert.equal(nodes.ability.disabled,true);assert.match(nodes.ability.getAttribute('aria-label'),/Armed for your next shot/);
+  }finally{hud.dispose();}
+});
+
+test('timed vehicle abilities drain the active meter before refilling their cooldown',()=>{
+  const {hud,nodes}=fixture(true);
+  try{
+    for(const [kind,name,duration,cooldown] of [['tank','Ram Rush',3,16],['helicopter','Bombing Run',4,20]]){
+      hud.update(.016,{...state,unit:{...soldier,kind},ability:{kind,name,enabled:true,ready:false,armed:false,duration,cooldown,remaining:cooldown-duration/2,activeRemaining:duration/2}});
+      assert.equal(nodes['ability-name'].textContent,name);assert.equal(nodes.ability.dataset.state,'active');
+      assert.equal(nodes['ability-progress'].style.transform,'scaleX(0.5)');
+      hud.update(.016,{...state,unit:{...soldier,kind},ability:{kind,name,enabled:true,ready:false,armed:false,duration,cooldown,remaining:cooldown*.75,activeRemaining:0}});
+      assert.equal(nodes.ability.dataset.state,'cooldown');assert.equal(nodes['ability-progress'].style.transform,'scaleX(0.25)');
+    }
   }finally{hud.dispose();}
 });
 

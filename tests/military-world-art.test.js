@@ -105,8 +105,8 @@ test('health billboards keep their screen proportions while the world flattens t
 test('ground-view health and shields respect nearby range and terrain occlusion',t=>{
   const{art,camera}=fixture(t),simulation={units:[unit('near','tank',{shielded:true}),unit('far','tank',{x:170,shielded:true})],membershipRevision:1,spawnZones:zones};
   camera.left=-200;camera.right=200;camera.updateProjectionMatrix();
-  art.update(.1,{simulation,camera,walkingWeight:1});assert.equal(art.stats.healthBars,1);assert.equal(art.stats.protected,1);assert.equal(art.root.getObjectByName('military-health-detail').material.depthTest,true);
-  art.update(.1,{simulation,camera,walkingWeight:0});assert.equal(art.stats.healthBars,2);assert.equal(art.root.getObjectByName('military-health-detail').material.depthTest,false);
+  art.update(.1,{simulation,camera,walkingWeight:1});assert.equal(art.stats.healthBars,1);assert.equal(art.stats.protected,2,'range only hides the badge, not city protection rings');assert.equal(art.root.getObjectByName('military-health-detail').material.depthTest,true);
+  art.update(.1,{simulation,camera,walkingWeight:0});assert.equal(art.stats.healthBars,1,'distant bars stay hidden in the wider overhead range');assert.equal(art.root.getObjectByName('military-health-detail').material.depthTest,false);
 });
 
 test('cleanup releases shared resources once and leaves sibling scene content intact',t=>{
@@ -329,4 +329,69 @@ test('helix ability keeps its authoritative origin and forwards early terminal i
   art.update(.2,{simulation,camera,events:[{type:'impact',kind:'helicopter',projectileId:'missile',projectile:'helix',terminal:true,position:{x:2,y:4,z:2}}]});
   assert.equal(art.stats.effects.projectiles,0);assert.equal(art.stats.effects.impacts,1);assert.equal(art.stats.effects.lastImpact.x,2);
   art.update(3,{simulation,camera});assert.equal(art.stats.effects.impacts,1);
+});
+
+test('bomb releases use the undercarriage point without attacking the helicopter guns',t=>{
+  const{art,camera}=fixture(t),heli=unit('h','helicopter',{y:9}),simulation={units:[heli],membershipRevision:1};
+  const event={type:'shot',kind:'helicopter',unitId:'h',projectileId:'bomb',projectile:'bomb',muzzle:false,ability:'bombing-run',from:{x:0,y:8.5,z:0},to:{x:0,y:0,z:8},duration:1,arcHeight:2.125};
+  art.update(0,{simulation,camera,events:[event]});
+  assert.ok(matrixPosition(art.root.getObjectByName('military-rockets')).distanceTo(new THREE.Vector3(0,8.5,0))<1e-6);
+  assert.equal(art.stats.effects.particles,0,'release does not emit muzzle flashes');
+  const rig=art.root.getObjectByName('helicopter-near');
+  assert.equal(rig.geometry.attributes.militaryState.getZ(0),-100,'release does not trigger the gun recoil clip');
+  art.update(.5,{simulation,camera,events:[{type:'impact',kind:'helicopter',projectileId:'bomb',projectile:'bomb',terminal:true,flightProgress:.5,position:{x:0,y:6.375,z:4}}]});
+  assert.equal(art.stats.effects.projectiles,0);assert.equal(art.stats.effects.impacts,1);assert.equal(art.stats.effects.lastImpact.time,.5);
+});
+
+test('Ram Rush dust follows the moving tank and stops after the ability expires',t=>{
+  const{art,camera}=fixture(t),tank=unit('t','tank',{humanControlled:true,controlledBy:'teal',abilityActiveUntil:3,leftTravel:0,rightTravel:0}),simulation={units:[tank],membershipRevision:1,elapsed:0};
+  art.update(0,{simulation,camera});tank.z=.6;tank.leftTravel=tank.rightTravel=.6;tank.moving=true;simulation.elapsed=.2;
+  art.update(.1,{simulation,camera});assert.equal(art.root.getObjectByName('military-streaks').count,2);
+  tank.z=1.2;tank.leftTravel=tank.rightTravel=1.2;simulation.elapsed=3.1;
+  art.update(.3,{simulation,camera});assert.equal(art.root.getObjectByName('military-streaks').count,0,'expired rush does not keep producing speed lines');
+  art.update(0,{simulation,camera,events:[{type:'ram-impact',unitId:'t',ownerId:'teal',kind:'tank',position:{x:0,y:0,z:1.7},heading:0}]});
+  assert.ok(art.stats.effects.particles>0);assert.equal(art.stats.effects.projectiles,0,'contact has no fake projectile');
+});
+
+test('nearby health fades in alpha, keeps its geometry and colors, and does not hide selection rings',t=>{
+  const{art,camera}=fixture(t),units=[unit('self','soldier',{controlledBy:'teal'}),unit('near','tank',{x:40}),unit('fade','tank',{x:47.5,ownerId:'coral',hp:6,shielded:true}),unit('far','tank',{x:55,shielded:true}),unit('high','helicopter',{x:0,y:55})];
+  camera.left=camera.bottom=-100;camera.right=camera.top=100;camera.updateProjectionMatrix();
+  const simulation={units,membershipRevision:1};art.update(0,{simulation,camera,walkingWeight:1,selectedIds:['far']});
+  const fill=art.root.getObjectByName('military-health-detail'),back=art.root.getObjectByName('military-health-back-detail'),badge=art.root.getObjectByName('military-shield-detail');
+  assert.equal(fill.count,2,'controlled unit and out-of-range ground/air units have no overhead bars');
+  assert.equal(fill.geometry.attributes.healthOpacity.getX(0),1);assert.equal(fill.geometry.attributes.healthOpacity.getX(1),.5);
+  assert.equal(back.geometry.attributes.healthOpacity.getX(1),.5);assert.equal(badge.count,1);assert.equal(badge.geometry.attributes.healthOpacity.getX(0),.5);
+  assert.equal(art.stats.selected,1);assert.equal(art.stats.protected,2);
+  const green=new THREE.Color(),red=new THREE.Color();fill.getColorAt(0,green);fill.getColorAt(1,red);assert.ok(green.g>green.r);assert.ok(red.r>red.g);
+  const matrix=new THREE.Matrix4();back.getMatrixAt(1,matrix);const width=new THREE.Vector3().setFromMatrixScale(matrix).x;
+  const buffer=fill.geometry.attributes.healthOpacity,old=[...buffer.array];
+  camera.position.set(-20,35,20);camera.lookAt(20,0,0);camera.updateMatrixWorld(true);art.update(0,{simulation,camera,walkingWeight:1,focus:{x:200,y:0,z:200}});
+  assert.deepEqual([...buffer.array],old,'orbiting the controlled unit does not change its reveal range');assert.equal(fill.geometry.attributes.healthOpacity,buffer,'fade storage is reused');
+  back.getMatrixAt(1,matrix);assert.ok(Math.abs(new THREE.Vector3().setFromMatrixScale(matrix).x-width)<1e-5,'distance fades opacity rather than shrinking the bar');
+  const shader={vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>'};fill.material.onBeforeCompile(shader);
+  assert.match(shader.vertexShader,/vHealthOpacity=healthOpacity/);assert.match(shader.fragmentShader,/diffuseColor.a\*=vHealthOpacity/);
+});
+
+test('strategy health uses a wider focus radius and matches fade through both rendered layers',t=>{
+  const{art,camera}=fixture(t),units=[unit('near','tank',{x:100}),unit('fade','tank',{x:120}),unit('far','tank',{x:140})],simulation={units,membershipRevision:1};
+  camera.left=-160;camera.right=160;camera.top=160;camera.bottom=-160;camera.updateProjectionMatrix();
+  const focus={x:0,y:0,z:0};art.update(0,{simulation,camera,focus,mapBlend:.5});
+  for(const[root,suffix]of[[art.root,'detail'],[art.mapRoot,'map']]){
+    const fill=root.getObjectByName(`military-health-${suffix}`);assert.equal(fill.count,2);assert.equal(fill.geometry.attributes.healthOpacity.getX(0),1);assert.equal(fill.geometry.attributes.healthOpacity.getX(1),.5);
+  }
+  assert.equal(art.mapRoot.getObjectByName('military-map-tank').count,3,'distant units retain their map markers');
+  art.update(0,{simulation,camera,focus:{x:100,y:0,z:0},mapBlend:1});assert.equal(art.stats.healthBars,3,'moving map focus reveals the newly nearby army');
+});
+
+test('health range is physical across globe seams and transformed scene parents',async t=>{
+  const{surfacePoint,surfaceFrame,surfaceOffset}=await import('../src/world-surface.js');
+  const globe={...world,surface:{type:'sphere',radius:1600,complete:true,origin:{longitude:0,latitude:0},projection:{type:'equirectangular',radius:1600,centralLongitude:0,centralLatitude:0}}};
+  const parent=new THREE.Group(),mapParent=new THREE.Group();parent.position.set(450,-220,310);parent.rotation.set(.3,.4,-.2);mapParent.copy(parent,false);
+  const art=createMilitaryWorldArt(parent,mapParent,globe,{capacity:8});t.after(()=>art.dispose());
+  const focus={x:Math.PI*1600-2,y:0,z:-1800},middle=surfaceOffset(globe,focus.x,focus.z,47.5,0),far=surfaceOffset(globe,focus.x,focus.z,60,0);
+  const units=[unit('self','soldier',{...focus,controlledBy:'teal'}),unit('middle','tank',{...middle}),unit('far','tank',{...far})],simulation={units,membershipRevision:1};
+  parent.updateMatrixWorld(true);const origin=surfacePoint(globe,focus.x,0,focus.z).applyMatrix4(parent.matrixWorld),frame=surfaceFrame(globe,focus.x,focus.z),camera=new THREE.OrthographicCamera(-100,100,100,-100,.1,300);
+  camera.up.set(0,1,0).transformDirection(frame).transformDirection(parent.matrixWorld);camera.position.copy(new THREE.Vector3(0,65,65).transformDirection(frame).transformDirection(parent.matrixWorld).multiplyScalar(100)).add(origin);camera.lookAt(origin);camera.updateMatrixWorld(true);
+  art.update(0,{simulation,camera,walkingWeight:1,focus});
+  const fill=art.root.getObjectByName('military-health-detail');assert.equal(fill.count,1);assert.ok(Math.abs(fill.geometry.attributes.healthOpacity.getX(0)-.5)<.001,'latitude, longitude seam, rotation and translation cannot distort reveal distance');
 });
