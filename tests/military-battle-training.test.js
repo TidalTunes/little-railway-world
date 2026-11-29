@@ -12,7 +12,7 @@ test('both full battle armies advance, trade fire and replenish for three minute
   const fixtures=new Map(world.gameplay.training.units.map(unit=>[unit.id,unit])),initial=new Map(sim.units.map(unit=>[unit.id,{x:unit.x,z:unit.z}]));
   const advance={teal:0,coral:0},moved={teal:new Set(),coral:new Set()},shots={teal:0,coral:0},kills={teal:0,coral:0},respawns={teal:0,coral:0},firedKinds={teal:new Set(),coral:new Set()};
   let firstShot=Infinity,peak=sim.units.length,lateKills=0,lowestPopulation=sim.units.length;
-  assert.equal(sim.units.length,97);sim.drainEvents();
+  assert.equal(sim.units.length,199);sim.drainEvents();
   try{
     for(let step=0;step<3600;step++){
       sim.update(.05);peak=Math.max(peak,sim.units.length);lowestPopulation=Math.min(lowestPopulation,sim.units.length);
@@ -35,7 +35,7 @@ test('both full battle armies advance, trade fire and replenish for three minute
       }
     }
     assert.ok(firstShot>1&&firstShot<20,'there is a visible approach, then combat without a long wait');
-    assert.equal(peak,97);assert.ok(lowestPopulation>40,'both fronts remain populated between replenishments');
+    assert.equal(peak,199);assert.ok(lowestPopulation>40,'both fronts remain populated between replenishments');
     assert.ok(lateKills>100,'the final minute remains an active battle instead of settling into a stalled formation');
     for(const side of ['teal','coral']){
       assert.ok(advance[side]>40);assert.ok(moved[side].size>=40,`${side}: most of the army clears its rear line`);

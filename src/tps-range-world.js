@@ -7,18 +7,13 @@ const COAST=[[-84,-73],[-76,-93],[-28,-95],[24,-92],[76,-93],[84,-70],
   [81,-39],[73,-19],[79,-4],[84,16],[70,28],[68,40],[82,51],
   [76,86],[38,93],[-22,92],[-76,87],[-84,56],[-78,27],[-84,5]];
 const LAKE=[[31,39],[37,31],[49,31],[58,40],[58,49],[48,56],[37,54],[29,47]];
-const ARMY_ROWS=[
-  Array(8).fill('soldier'),Array(8).fill('soldier'),Array(8).fill('soldier'),
-  ['soldier','soldier','soldier','soldier','tank','tank','tank','tank'],
-  ['tank','tank','tank','tank','artillery','artillery','artillery','artillery'],
-  ['artillery','artillery','helicopter','helicopter','helicopter','helicopter','soldier','soldier'],
-];
+const ARMY_ROWS=[...Array.from({length:6},()=>Array(16).fill('soldier')),['tank','artillery','helicopter']];
 
 function battleArmy(ownerId,side){
   const first=new Set();
   return ARMY_ROWS.flatMap((row,r)=>row.map((kind,c)=>{
     const preferred=ownerId==='teal'&&kind!=='soldier'&&!first.has(kind);first.add(kind);
-    const x=-42+c*12,z=side*(64+r*4);
+    const x=kind==='soldier'?-42+c*4:-30+c*30,z=side*(kind==='soldier'?64+r*4:86);
     return{id:preferred?`range-${kind}`:`battle-${ownerId}-${r}-${c}`,ownerId,kind,x,z,
       heading:side<0?0:Math.PI,target:ownerId==='coral',goal:{x:x*.72,z:-side*66}};
   }));

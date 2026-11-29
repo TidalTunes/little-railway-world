@@ -26,15 +26,15 @@ test('the range is a compact deterministic nighttime battle without city growth'
 
 test('two bounded combined-arms forces deploy at opposite clear rear lines',()=>{
   const {training,spawn,starterHouse}=world.gameplay;
-  assert.equal(training.battle,true);assert.equal(training.respawnSeconds,4);assert.equal(training.units.length,96);
-  assert.equal(new Set(training.units.map(unit=>unit.id)).size,96);
+  assert.equal(training.battle,true);assert.equal(training.respawnSeconds,4);assert.equal(training.units.length,198);
+  assert.equal(new Set(training.units.map(unit=>unit.id)).size,198);
   const nav=createMilitaryNavigation(world,{surfaceAt:(x,z)=>worldSurface(world,x,z),getPlacements:()=>[starterHouse,...world.gameplay.guaranteedTrees]});
   for(const ownerId of ['teal','coral']){
     const force=training.units.filter(unit=>unit.ownerId===ownerId),sign=ownerId==='teal'?-1:1;
-    assert.equal(force.length,48);
-    assert.deepEqual(force.reduce((counts,unit)=>(counts[unit.kind]=(counts[unit.kind]??0)+1,counts),{}),{soldier:30,tank:8,artillery:6,helicopter:4});
+    assert.equal(force.length,99);
+    assert.deepEqual(force.reduce((counts,unit)=>(counts[unit.kind]=(counts[unit.kind]??0)+1,counts),{}),{soldier:96,tank:1,artillery:1,helicopter:1});
     for(const unit of force){
-      assert.ok(unit.z*sign>=64&&unit.z*sign<=84,'every unit starts at its rear');
+      assert.ok(unit.z*sign>=64&&unit.z*sign<=86,'every unit starts at its rear');
       assert.ok(unit.goal.z*sign<0,'orders lead toward the opposing half');
       assert.equal(unit.heading,sign<0?0:Math.PI);
       assert.deepEqual(worldSurface(world,unit.x,unit.z),{type:'ground',height:0});
