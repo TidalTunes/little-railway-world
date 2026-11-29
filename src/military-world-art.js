@@ -9,7 +9,7 @@ import {surfacePoint,surfaceNormal,surfaceFrame,surfaceDisplacement,surfaceOffse
 
 const UP=new THREE.Vector3(0,1,0),IDENTITY=new THREE.Quaternion();
 const WHITE=new THREE.Color('#f5f1d7'),INK=new THREE.Color('#102d35'),SHIELD=new THREE.Color('#a6e6dc');
-const WOUNDED=new THREE.Color('#efd186'),CRITICAL=new THREE.Color('#ef897a');
+const FRIENDLY_HEALTH=new THREE.Color('#69db85'),ENEMY_HEALTH=new THREE.Color('#f06a62');
 const SIZE={soldier:.52,tank:1.5,artillery:1.4,helicopter:2.2};
 const HEIGHT={soldier:.88,tank:1.6,artillery:1.7,helicopter:1.65};
 const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
@@ -175,7 +175,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
   function write(mesh,p,q,s,tint){const index=mesh.count++;matrix.compose(p,q,s);if(world.surface){surfaceFrame(world,p.x,p.z,surfaceMatrix);surfaceMatrix.setPosition(surfacePoint(world,p.x,p.y,p.z,projected));matrix.setPosition(0,0,0).premultiply(surfaceMatrix);}mesh.setMatrixAt(index,matrix);mesh.setColorAt(index,tint);}
   function writeBillboard(mesh,p,q,s,tint,inverse){const index=mesh.count++;matrix.compose(p,q,s).premultiply(inverse);mesh.setMatrixAt(index,matrix);mesh.setColorAt(index,tint);}
   function clearOverlays(){for(const layer of[detailOverlay,mapOverlay])for(const mesh of Object.values(layer))mesh.count=0;for(const pair of mapMarkers.values()){pair.rim.count=pair.fill.count=0;}}
-  function overlayUnit(layer,unit,pixel,camera,map,selected,walkingWeight,ownerId){
+  function overlayUnit(layer,unit,pixel,camera,map,selected,walkingWeight,ownerId,friendly){
     const layerRoot=map?mapRoot:root,inverse=map?mapInverse:rootInverse;
     const ground=map?.76:(unit.groundY??unit.y-(unit.kind==='helicopter'?5:0))+.05;
     const radius=Math.max(SIZE[unit.kind]??1,map?pixel*8:0);
@@ -191,7 +191,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
       size.set(pixel*(barWidth+2),pixel*(barHeight+2),1);writeBillboard(layer.healthBack,position,camera.quaternion,size,INK,inverse);
       const fraction=clamp(unit.hp/Math.max(1,unit.maxHp));
       position.addScaledVector(cameraRight,-pixel*barWidth*(1-fraction)*.5);size.set(pixel*barWidth*fraction,pixel*barHeight,1);
-      color.copy(fraction>.45?SHIELD:fraction>.2?WOUNDED:CRITICAL);
+      color.copy(friendly?FRIENDLY_HEALTH:ENEMY_HEALTH);
       if(fraction>0)writeBillboard(layer.health,position,camera.quaternion,size,color,inverse);
       position.addScaledVector(cameraRight,pixel*barWidth*(1-fraction)*.5);if(!map)healthCount++;
     }
@@ -229,7 +229,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
         // frame keeps impact dust/scorch marks on Earth at long firing ranges.
         if(local)groundY=surfacePoint(world,event.to.x,groundY,event.to.z,position).applyMatrix4(effectInverse.copy(effectMatrix).invert()).y;
         let from=local?event.localFrom:event.from;const firingPose=poses.get(event.unitId);
-        if(firingPose&&MILITARY_WEAPONS[firingPose.kind].fixed&&(!world.surface||local)){
+        if(firingPose&&MILITARY_WEAPONS[firingPose.kind].fixed&&event.projectile!=='helix'&&(!world.surface||local)){
           const shotSequence=event.shotSequence??Math.max(0,(firingPose.source.shotSequence??1)-1);
           if(world.surface){
             renderMuzzle.copy(getMilitaryMuzzle({...firingPose,x:0,y:0,z:0,shotSequence}));
@@ -240,7 +240,7 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
           // position and flight timing remain unchanged.
           from=renderMuzzle;
         }
-        effects.fire({kind:event.projectile??MILITARY_ART[event.kind]?.projectile??'tracer',from,to:local?event.localTo:event.to,duration:event.duration,arcHeight:event.arcHeight,
+        effects.fire({kind:event.projectile??MILITARY_ART[event.kind]?.projectile??'tracer',from,to:local?event.localTo:event.to,projectileId:event.projectileId,duration:event.duration,arcHeight:event.arcHeight,helixPhase:event.helixPhase,helixRadius:event.helixRadius,helixTurns:event.helixTurns,
           ...(local?{transform:effectMatrix}:{}),groundY,surface:event.surface??'grass'});
       }else if(event.type==='destroyed'&&event.kind!=='soldier'&&finitePoint(event.position)){
         const p=event.position;if(world.surface)rigidSurfacePoseMatrix(world,p.x,p.y,p.z,chartHeadingForSurface(world,p.x,p.z,0),effectMatrix);
@@ -284,6 +284,11 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
       }
     }
     const listener=focus&&world.surface?surfacePoint(world,focus.x,focus.y??0,focus.z,surfaceFocus):focus??camera?.position;
+
+    for(const event of events)if(event.type==='impact'&&event.terminal&&event.projectileId!=null){
+      const p=world.surface?event.localPosition:event.position;
+      if(finitePoint(p))effects.finish({projectileId:event.projectileId,position:p,defer:true});
+    }
     effects.update(elapsed,{focus:listener,night,mapBlend,reducedMotion,camera});
     if(walkingWeight>.01&&focus){surfaceFrame(world,focus.x,focus.z,surfaceMatrix);surfaceMatrix.setPosition(surfacePoint(world,focus.x,focus.y??0,focus.z,surfaceFocus));effects.updateGroundTracks(surfaceMatrix);}
     for(const{source,mesh}of effectAliases){mesh.count=source.count;mesh.visible=source.visible;}
@@ -292,14 +297,17 @@ export function createMilitaryWorldArt(parent,mapParent,world,{capacity=2048}={}
     if(camera&&visible){
       camera.updateMatrixWorld(true);cameraUp.set(0,1,0).applyQuaternion(camera.quaternion);cameraRight.set(1,0,0).applyQuaternion(camera.quaternion);
       const selected=selectedIds instanceof Set?selectedIds:new Set(selectedIds);
+      const ownerTeam=owners.get(ownerId)?.teamId??world.gameplay?.match?.players?.find(player=>player.id===ownerId)?.teamId??ownerId;
       for(let i=0;i<Math.min(units.length,capacity);i++){const unit=units[i];
         const layerRoot=mapBlend>.5?mapRoot:root;surfacePoint(world,unit.x,mapBlend>.5?.8:unit.y+.5,unit.z,position).applyMatrix4(layerRoot.matrixWorld);projected.copy(position).project(camera);
         if(world.surface){surfaceNormal(world,unit.x,unit.z,surfaceUp).transformDirection(layerRoot.matrixWorld);if(surfaceUp.dot(view.copy(camera.position).sub(position))<=0)continue;}
         if(projected.z< -1||projected.z>1||Math.abs(projected.x)>1.12||Math.abs(projected.y)>1.12)continue;
         const pixel=pixelSize(camera,position,viewportHeight);drawn++;
-        if(mapBlend<.999&&(walkingWeight<.5||camera.position.distanceToSquared(position)<150*150))overlayUnit(detailOverlay,unit,pixel,camera,false,selected.has(unit.id),walkingWeight,ownerId);
+        const unitTeam=unit.source.teamId??owners.get(unit.ownerId)?.teamId??unit.ownerId;
+        const friendly=typeof simulation?.allied==='function'?simulation.allied(ownerId,unit.ownerId):ownerTeam===unitTeam;
+        if(mapBlend<.999&&(walkingWeight<.5||camera.position.distanceToSquared(position)<150*150))overlayUnit(detailOverlay,unit,pixel,camera,false,selected.has(unit.id),walkingWeight,ownerId,friendly);
         if(mapBlend>.001){
-          overlayUnit(mapOverlay,unit,pixel,camera,true,selected.has(unit.id),walkingWeight,ownerId);
+          overlayUnit(mapOverlay,unit,pixel,camera,true,selected.has(unit.id),walkingWeight,ownerId,friendly);
           const pair=mapMarkers.get(unit.kind),radius=pixel*(unit.kind==='soldier'?4.3:6);position.set(unit.x,.8,unit.z);quaternion.setFromAxisAngle(UP,unit.heading??0);
           size.set(radius*1.25,1,radius*1.25);write(pair.rim,position,quaternion,size,INK);size.set(radius,1,radius);write(pair.fill,position,quaternion,size,color.copy(colorFor(unit).body).lerp(WHITE,night*.12));
         }

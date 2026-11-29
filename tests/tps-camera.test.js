@@ -45,7 +45,7 @@ test('artillery targeting camera sits up and behind the carriage with a clear vi
   assert.ok(walker.camera.position.z<-15&&walker.camera.position.z>-17,'camera remains behind the gun');
   const direction=walker.camera.getWorldDirection(new Vector3());assert.ok(direction.y<-.4&&direction.y>-.5,'moderate downward angle preserves terrain depth');
   assert.ok(walker.cameraTarget.z>21&&walker.cameraTarget.z<23);assert.equal(walker.overhead,true);
-  for(const z of [0,10,50]){const screen=new Vector3(0,z===0?.8:0,z).project(walker.camera);assert.ok(Math.abs(screen.y)<1,`gun/range point ${z} fits in the targeting view`);}
+  for(const z of [0,10,80]){const screen=new Vector3(0,z===0?.8:0,z).project(walker.camera);assert.ok(Math.abs(screen.y)<1,`gun/range point ${z} fits in the targeting view`);}
 });
 
 test('elevated artillery targeting follows the viewing heading and stays steady as the turret aims',t=>{

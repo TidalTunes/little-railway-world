@@ -284,3 +284,13 @@ test('globe audio uses physical distance and projected sphere positions across t
   const placement=militaryAudioPlacement(position,{world,camera,focus,walkingWeight:1});
   assert.ok(placement);assert.ok(Math.abs(placement.distance-10)<1e-6);assert.ok(placement.gain>0);assert.ok(placement.visible);
 });
+
+test('helix missiles use rocket launches and heavy impacts while ordinary helicopter bullets stay unchanged',t=>{
+  const f=fixture(t);f.audio.unlock();
+  f.audio.update(.1,{...f.options,events:[{...f.shot('helicopter'),projectile:'helix',ability:'helix'}]});
+  assert.equal(f.sources.at(-1).buffer.length,Math.ceil(MILITARY_SOUND_DURATIONS.rocket*MILITARY_AUDIO_RULES.sampleRate));
+  f.context.advance(.2);f.audio.update(.1,{...f.options,events:[{type:'impact',kind:'helicopter',projectile:'helix',position:{x:0,y:0,z:0}}]});
+  assert.equal(f.sources.at(-1).buffer.length,Math.ceil(MILITARY_SOUND_DURATIONS.impact*MILITARY_AUDIO_RULES.sampleRate));
+  f.context.advance(.2);f.audio.update(.1,{...f.options,events:[f.shot('helicopter')]});
+  assert.equal(f.sources.at(-1).buffer.duration,MILITARY_SOUND_DURATIONS.machinegun);
+});

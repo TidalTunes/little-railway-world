@@ -30,7 +30,7 @@ function documentFixture(){
 }
 function fixture(training){
   const doc=documentFixture(),calls=[];
-  const hud=createMatchHud({parent:doc.body,player:{id:'local'},team:{name:'Teal'},training,onPossess:id=>calls.push(['control',id]),onView:()=>calls.push(['view']),onCursor:()=>calls.push(['cursor']),onResume:()=>calls.push(['resume'])});
+  const hud=createMatchHud({parent:doc.body,player:{id:'local'},team:{name:'Teal'},training,onPossess:id=>calls.push(['control',id]),onAbility:()=>calls.push(['ability']),onView:()=>calls.push(['view']),onCursor:()=>calls.push(['cursor']),onResume:()=>calls.push(['resume'])});
   const nodes=Object.fromEntries(hud.root.querySelectorAll('[data-match]').map(node=>[node.dataset.match,node]));
   return {doc,hud,nodes,calls};
 }
@@ -74,4 +74,32 @@ test('training CSS hides the complete settlement overlay and centers the small c
   const css=readFileSync(new URL('../src/match-hud.css',import.meta.url),'utf8');
   assert.match(css,/body\[data-training=true\] \.settlement-hud,body\[data-training=true\] \.loop-hud\{display:none!important\}/);
   assert.match(css,/\.match-crosshair-dot\{[^}]*top:50%;left:50%;width:3px;height:3px;transform:translate\(-50%,-50%\)/);
+});
+
+test('ability control shows ready, active, armed and cooling states without opening a tutorial',()=>{
+  const {hud,nodes,calls}=fixture(true),ability={kind:'soldier',name:'Rapid fire',enabled:true,ready:true,cooldown:15,remaining:0,activeRemaining:0,armed:false};
+  try{
+    hud.update(.016,{...state,ability});assert.equal(nodes.ability.hidden,false);assert.equal(nodes.ability.disabled,false);
+    assert.equal(nodes['ability-name'].textContent,'Rapid fire');assert.equal(nodes['ability-state'].textContent,'Ready');assert.equal(nodes.ability.dataset.state,'ready');assert.equal(nodes.ability.getAttribute('aria-keyshortcuts'),'E');
+    nodes.ability.click();assert.deepEqual(calls,[['ability']]);assert.equal(hud.modal,false);
+    hud.update(.016,{...state,ability:{...ability,ready:false,activeRemaining:4.2,remaining:14.2}});
+    assert.equal(nodes['ability-state'].textContent,'5s active');assert.equal(nodes.ability.dataset.state,'active');assert.equal(nodes.ability.disabled,true);nodes.ability.click();assert.equal(calls.length,1);
+    hud.update(.016,{...state,ability:{...ability,ready:false,remaining:7.5}});
+    assert.equal(nodes.ability.dataset.state,'cooldown');assert.equal(nodes['ability-state'].textContent,'8s');assert.equal(nodes['ability-progress'].style.transform,'scaleX(0.5)');
+    hud.update(.016,{...state,ability:{...ability,kind:'tank',name:'Piercing shot',ready:false,armed:true,remaining:12}});
+    assert.equal(nodes.ability.dataset.state,'armed');assert.equal(nodes['ability-state'].textContent,'Next shot');assert.equal(nodes.ability.disabled,true);assert.match(nodes.ability.getAttribute('aria-label'),/Armed for your next shot/);
+  }finally{hud.dispose();}
+});
+
+test('ability control is restricted to a directly controlled living unit outside blocked interactions',()=>{
+  const {hud,nodes}=fixture(false),ability={name:'Rapid fire',enabled:true,ready:true,cooldown:15,remaining:0,activeRemaining:0,armed:false};
+  try{
+    for(const blocked of [{building:true},{transitioning:true}]){
+      hud.update(.016,{...state,ability,...blocked});assert.equal(nodes.ability.disabled,true);
+    }
+    hud.update(.016,{...state,ability});hud.togglePicker();hud.update(.016,{...state,ability});assert.equal(nodes.ability.disabled,true);hud.close();
+    for(const unavailable of [{walking:false},{unit:null},{ability:null},{ability:{...ability,enabled:false}}]){
+      hud.update(.016,{...state,ability,...unavailable});assert.equal(nodes.ability.hidden,true);
+    }
+  }finally{hud.dispose();}
 });

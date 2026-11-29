@@ -102,12 +102,12 @@ test('disposing the aiming guide detaches it and releases each owned geometry an
 for(const [name,surface] of [['flat',undefined],['globe',globe]])test(`the ${name} range circle follows the ground at the actual weapon limit and caches stationary updates`,()=>{
   const f=fixture(surface);
   try{
-    const preview={...f.preview,range:50};f.guide.update(f.unit,preview,true);
+    const preview={...f.preview,range:80};f.guide.update(f.unit,preview,true);
     const range=f.guide.root.getObjectByName('artillery-range'),positions=range.geometry.attributes.position;
     assert.equal(range.visible,true);assert.equal(positions.count,258);
     for(let i=1;i<positions.count;i+=2){
       const physical=new Vector3().fromBufferAttribute(positions,i),chart=surface?surfaceCoordinates(f.world,physical):{x:physical.x,z:physical.z,elevation:physical.y};
-      near(surfaceDistance(f.world,f.unit,chart),50,1e-4);near(chart.elevation,worldSurface(f.world,chart.x,chart.z).height+.08,1e-4);
+      near(surfaceDistance(f.world,f.unit,chart),80,1e-4);near(chart.elevation,worldSurface(f.world,chart.x,chart.z).height+.08,1e-4);
     }
     const version=positions.version;f.guide.update(f.unit,preview,true);assert.equal(positions.version,version,'stationary aiming does not rebuild the range geometry');
     f.guide.update({...f.unit,x:f.unit.x+.2},preview,true);assert.equal(positions.version,version+1);

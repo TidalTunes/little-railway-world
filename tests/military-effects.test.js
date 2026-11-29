@@ -312,3 +312,68 @@ test('surface-local trajectories, debris and lights retain their copied rigid em
   assert.ok(new Vector3().setFromMatrixPosition(matrix).distanceTo(new Vector3(0,.018,10).applyMatrix4(original))<1e-5,'impact decals retain the curved-world frame');
   assert.equal(effects.stats.impacts,1);
 });
+
+test('paired helix missiles use the authority curve, opposite phases and their copied surface frame',async t=>{
+  const {militaryProjectileLocalPoint}=await import('../src/military-abilities.js');
+  const f=fixture({maxProjectiles:2,maxParticles:64,maxMarks:0});t.after(()=>f.dispose());
+  const a={x:1,y:3,z:2},b={x:18,y:4,z:25},frame=new Matrix4().makeRotationX(.8).setPosition(500,-20,100),saved=frame.clone();
+  for(const helixPhase of [0,Math.PI])f.effects.fire({kind:'helix',from:a,to:b,duration:1,helixPhase,helixRadius:.6,helixTurns:3,transform:frame});
+  frame.identity();f.effects.update(0);const rockets=f.root.getObjectByName('military-rockets');
+  for(let i=0;i<2;i++)assert.ok(positionAt(rockets,i).distanceTo(new Vector3().copy(a).applyMatrix4(saved))<1e-5);
+  for(const at of [.125,.375,.5,.875]){
+    f.effects.update(at-f.effects.stats.time);
+    for(let i=0;i<2;i++){
+      const expected=militaryProjectileLocalPoint({localFrom:a,localTo:b,helixRadius:.6,helixTurns:3,helixPhase:i*Math.PI},at,new Vector3()).applyMatrix4(saved);
+      assert.ok(positionAt(rockets,i).distanceTo(expected)<3e-5,'visible missile follows the exact collision curve');
+    }
+    const centre=positionAt(rockets,0).add(positionAt(rockets,1)).multiplyScalar(.5),line=new Vector3().lerpVectors(a,b,at).applyMatrix4(saved);
+    assert.ok(centre.distanceTo(line)<3e-5,'paired phases twist symmetrically about the firing line');
+  }
+  f.effects.update(.125);assert.equal(f.effects.stats.impacts,2);assert.equal(rockets.count,0);assert.deepEqual(f.effects.stats.lastImpact,{id:4,kind:'helix',surface:'grass',...b,time:1});
+});
+
+test('piercing rounds leave a thin aerial streak only behind the round and fade shortly after arrival',t=>{
+  const f=fixture({maxProjectiles:1,maxParticles:64,maxMarks:0,maxLights:4});t.after(()=>f.dispose());
+  f.effects.fire({kind:'piercing',from:{x:0,y:3,z:0},to:{x:0,y:3,z:60},duration:.5});
+  f.effects.update(.04);const streaks=f.root.getObjectByName('military-streaks');assert.equal(streaks.count,1);
+  const matrix=new Matrix4(),position=new Vector3(),scale=new Vector3();streaks.getMatrixAt(0,matrix);position.setFromMatrixPosition(matrix);scale.setFromMatrixScale(matrix);
+  near(position.y,3);near(position.z,2.4);near(scale.z,4.8);assert.ok(scale.x<.05&&scale.y<.05);
+  f.effects.update(.46);assert.equal(f.effects.stats.projectiles,0);assert.equal(f.effects.stats.impacts,1);assert.ok(streaks.count>4);
+  assert.equal(f.root.getObjectByName('military-glows').count,0,'piercing terminal does not manufacture an explosion');
+  for(let i=0;i<streaks.count;i++){streaks.getMatrixAt(i,matrix);position.setFromMatrixPosition(matrix);scale.setFromMatrixScale(matrix);near(position.y,3);assert.ok(position.z+scale.z*.5<=60.00001);}
+  f.effects.update(.56);assert.equal(streaks.count,0,'trail lasts just over half a second at most');
+});
+
+test('ability trails are deterministic and use bounded pools under saturation',t=>{
+  const a=fixture({maxProjectiles:4,maxParticles:12,maxMarks:3,maxLights:4}),b=fixture({maxProjectiles:4,maxParticles:12,maxMarks:3,maxLights:4});t.after(()=>{a.dispose();b.dispose();});
+  for(const f of [a,b]){
+    for(let i=0;i<80;i++)f.effects.fire({kind:i%2?'helix':'piercing',from,to,duration:.75,helixPhase:i*Math.PI});
+    f.effects.update(0);
+  }
+  a.effects.update(.5);for(let i=0;i<4;i++)b.effects.update(.125);
+  assert.deepEqual(a.effects.stats,b.effects.stats);assert.deepEqual(renderState(a.root),renderState(b.root));
+  for(const mesh of a.root.children)assert.ok(mesh.count<=mesh.instanceMatrix.count);
+  assert.equal(a.effects.stats.projectiles,4);assert.ok(a.effects.stats.particles<=12);assert.ok(a.effects.stats.activeLights<=4);
+  a.effects.update(10);b.effects.update(10);assert.equal(a.effects.stats.active,0);assert.equal(a.effects.stats.impacts,4);
+  a.effects.clear();assert.ok(a.root.children.every(mesh=>mesh.count===0));
+});
+
+test('authoritative early missile impact removes its flight once at the actual point',t=>{
+  const f=fixture({maxProjectiles:2,maxParticles:40,maxMarks:0});t.after(()=>f.dispose());
+  f.effects.fire({projectileId:'early',kind:'helix',from,to,duration:2,helixRadius:.6});f.effects.update(.2);
+  const hit={x:2,y:2.5,z:4};assert.equal(f.effects.finish({projectileId:'early',position:hit}).ok,true);f.effects.update(0);
+  assert.equal(f.effects.stats.projectiles,0);assert.equal(f.effects.stats.impacts,1);assert.equal(f.effects.stats.lastImpact.x,hit.x);assert.equal(f.effects.stats.lastImpact.y,hit.y);
+  assert.equal(f.effects.finish({projectileId:'early',position:hit}).code,'not-active');f.effects.update(5);assert.equal(f.effects.stats.impacts,1);
+  for(const input of [{helixRadius:NaN},{helixTurns:Infinity},{helixRadius:6},{helixPhase:NaN}])assert.equal(f.effects.fire({kind:'helix',from,to,...input}).code,'invalid-trajectory');
+});
+
+test('an early piercing collision clips the lingering streak before the frame advances past it',t=>{
+  const f=fixture({maxProjectiles:1,maxParticles:64,maxMarks:0});t.after(()=>f.dispose());
+  f.effects.fire({projectileId:'clip',kind:'piercing',from:{x:0,y:2,z:0},to:{x:0,y:2,z:100},duration:1});
+  f.effects.update(.05);
+  assert.equal(f.effects.finish({projectileId:'clip',position:{x:0,y:2,z:12},defer:true}).ok,true);
+  f.effects.update(.15);assert.equal(f.effects.stats.projectiles,0);assert.equal(f.effects.stats.lastImpact.time,.12);
+  const streaks=f.root.getObjectByName('military-streaks'),matrix=new Matrix4();assert.ok(streaks.count>0);
+  for(let i=0;i<streaks.count;i++){streaks.getMatrixAt(i,matrix);const p=new Vector3().setFromMatrixPosition(matrix),s=new Vector3().setFromMatrixScale(matrix);assert.ok(p.z+s.z*.5<=12.00001,'no trail gets emitted beyond the blocking surface');}
+  f.effects.update(2);assert.equal(f.effects.stats.impacts,1);
+});

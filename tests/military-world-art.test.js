@@ -298,3 +298,35 @@ test('rapid battle respawns reuse unit IDs without retaining stale death rigs or
   art.update(0,{simulation,camera,walkingWeight:1,events});assert.equal(art.stats.units,2);assert.equal(art.stats.art.units,8,'live units take priority over bounded transient bodies');
   assert.ok(art.poseFor('a')&&art.poseFor('b'));assert.equal(art.stats.effects.active,0);
 });
+
+test('friendly health is green and enemy health is red using live alliances in both layers',t=>{
+  const{art,camera}=fixture(t),units=[unit('friend','soldier',{x:-3,ownerId:'other-player',hp:1}),unit('foe','tank',{x:3,ownerId:'coral',hp:12}),unit('self','soldier',{controlledBy:'teal'})];
+  const calls=[],simulation={units,membershipRevision:1,allied(a,b){calls.push([a,b]);return b!=='coral';}};
+  art.update(0,{simulation,camera,mapBlend:.5});const green=new THREE.Color('#69db85'),red=new THREE.Color('#f06a62'),actual=new THREE.Color();
+  for(const [group,suffix]of [[art.root,'detail'],[art.mapRoot,'map']]){
+    const bars=group.getObjectByName(`military-health-${suffix}`);assert.equal(bars.count,2,'controlled unit still has no overhead bar');
+    bars.getColorAt(0,actual);assert.ok(actual.toArray().every((v,i)=>Math.abs(v-green.toArray()[i])<1e-6),'critically wounded teammate remains green');
+    bars.getColorAt(1,actual);assert.ok(actual.toArray().every((v,i)=>Math.abs(v-red.toArray()[i])<1e-6),'full-health enemy remains red');
+  }
+  assert.deepEqual(calls,[['teal','other-player'],['teal','coral'],['teal','teal']]);
+  simulation.allied=()=>true;art.update(0,{simulation,camera,mapBlend:.5});art.root.getObjectByName('military-health-detail').getColorAt(1,actual);
+  assert.ok(actual.toArray().every((v,i)=>Math.abs(v-green.toArray()[i])<1e-6),'alliance changes apply without rebuilding units');
+});
+
+test('health colors fall back to world team membership instead of distinct player colors',t=>{
+  const sharedWorld={players:[{id:'me',teamId:'blue'},{id:'ally',teamId:'blue'},{id:'enemy',teamId:'red'}],gameplay:{ownerId:'me'}};
+  const art=createMilitaryWorldArt(new THREE.Group(),new THREE.Group(),sharedWorld,{capacity:4});t.after(()=>art.dispose());
+  const camera=new THREE.OrthographicCamera(-18,18,18,-18,.1,200);camera.position.set(0,30,25);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+  art.update(0,{camera,simulation:{units:[unit('a','soldier',{ownerId:'ally',x:-2}),unit('b','soldier',{ownerId:'enemy',x:2})],membershipRevision:1}});
+  const bars=art.root.getObjectByName('military-health-detail'),a=new THREE.Color(),b=new THREE.Color();bars.getColorAt(0,a);bars.getColorAt(1,b);
+  assert.ok(a.g>a.r&&a.g>a.b);assert.ok(b.r>b.g&&b.r>b.b);
+});
+
+test('helix ability keeps its authoritative origin and forwards early terminal impact without extra explosions',t=>{
+  const{art,camera}=fixture(t),heli=unit('h','helicopter',{y:5}),simulation={units:[heli],membershipRevision:1};
+  const event={type:'shot',kind:'helicopter',unitId:'h',projectileId:'missile',projectile:'helix',from:{x:1,y:5,z:1},to:{x:10,y:1,z:10},duration:1,helixPhase:Math.PI,helixRadius:.6,helixTurns:3};
+  art.update(0,{simulation,camera,events:[event]});assert.ok(matrixPosition(art.root.getObjectByName('military-rockets')).distanceTo(new THREE.Vector3(1,5,1))<1e-6);
+  art.update(.2,{simulation,camera,events:[{type:'impact',kind:'helicopter',projectileId:'missile',projectile:'helix',terminal:true,position:{x:2,y:4,z:2}}]});
+  assert.equal(art.stats.effects.projectiles,0);assert.equal(art.stats.effects.impacts,1);assert.equal(art.stats.effects.lastImpact.x,2);
+  art.update(3,{simulation,camera});assert.equal(art.stats.effects.impacts,1);
+});

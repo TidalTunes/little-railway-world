@@ -391,19 +391,19 @@ export function createSettlementController({canvas,world,parent,mapParent,marker
       direction:{x:Math.sin(event.heading),z:Math.cos(event.heading)},animate:!reducedMotion?.matches});},
     cancelPointerSelection(){releaseRailPress();pointer=null;clearCircuit();},
     keyDown(event){
-      const key=event.key.toLowerCase();
+      const key=event.key.toLowerCase(),harvestKey=world.gameplay?.match?'f':'e';
       if(key==='escape'&&!walking&&tool==='axe'&&(selectedCircuit||inspectedCity)){clearCircuit();return true;}
       if(loopMode&&key==='enter'&&!walking&&!transitioning&&tool==='axe'&&selectedCircuit){if(!event.repeat)loopHud.buySelected();return true;}
       if(economy&&!loopMode&&key==='g'){if(!event.repeat)depositTimber();return true;}
       if(economy&&!loopMode&&['1','2','3'].includes(key)){if(!event.repeat&&industryCity)changeIndustry(industryCity,['lumber','farm','workshop'][Number(key)-1]);return true;}
       if(tool==='rail'&&key==='r'){if(!event.repeat)reverseRail();return true;}
       if(key==='t'){if(!event.repeat&&!walking&&!transitioning)selectTool(tool==='rail'?'axe':'rail');return true;}
-      if(tool==='rail'&&['escape','enter','e'].includes(key)){
+      if(tool==='rail'&&['escape','enter',harvestKey].includes(key)){
         if(!event.repeat){if(key==='enter')pendingRailBuild=railConfirmed&&!railPlanning&&!railDrag&&!press?.connecting&&!!railPreview?.valid;else selectTool('axe');}return true;
       }
       if(key==='b'){if(!event.repeat)selectTool(tool==='house'?'axe':'house');return true;}
-      if(tool==='house'&&['escape','enter','e'].includes(key)){
-        if(!event.repeat){if(key==='escape'||key==='e')selectTool('axe');else pendingBuild=true;}return true;
+      if(tool==='house'&&['escape','enter',harvestKey].includes(key)){
+        if(!event.repeat){if(key==='escape'||key===harvestKey)selectTool('axe');else pendingBuild=true;}return true;
       }
       // Regenerating the art would discard a session without warning.
       return key==='r';

@@ -102,8 +102,8 @@ const walkingInput=createWalkingInput(canvas,{isActive:()=>walkingMode||characte
   combat:()=>!!military?.matchMode,canLook:()=>!military?.modal&&!walker?.overhead,
   onLockChange:locked=>{canvas.dataset.pointerLocked=String(locked);refreshCanvasCursor();},
   onKey:event=>{
-    if(model?.gameplay?.training&&['e','b','t','r','enter'].includes(event.key.toLowerCase()))return true;
-    if(military?.matchMode&&(military.modal||military.controlledUnit?.kind!=='soldier')&&['e','b'].includes(event.key.toLowerCase()))return true;
+    if(model?.gameplay?.training&&['f','b','t','r','enter'].includes(event.key.toLowerCase()))return true;
+    if(military?.matchMode&&(military.modal||military.controlledUnit?.kind!=='soldier')&&['f','b'].includes(event.key.toLowerCase()))return true;
     if(military?.role==='tps'&&event.key.toLowerCase()==='t')return true;
     return settlement?.keyDown(event)??false;
   }});
@@ -299,8 +299,9 @@ async function loadWorld(input={}){
     if(walkSpawn)walkingDetail.update(walkSpawn,{visible:false});
     canvas.dataset.cities=String(model.cities.length);canvas.dataset.trains=String(trains.length);
     canvas.dataset.surface=surfaceFor(model)?'sphere':'plane';
-    if(model.gameplay?.training)canvas.setAttribute('aria-label','Combat testing battle. Keys 1–4 switch directly between infantry, tank, artillery and helicopter. Q opens the unit roster. WASD moves; mouse or arrow keys aim the crosshair; left click fires. Hold right click for sights; artillery right click toggles elevated targeting from behind the gun. Space jumps and Shift runs as infantry. Tanks use W/S forward and reverse, A/D steering. Helicopters use Space to climb and Shift to descend or land. V switches between ground and overview. Both armies advance, fight and continuously respawn at their rear lines.');
-    else if(settlement)canvas.setAttribute('aria-label','Team match. V changes between field control and map command; Q chooses a unit. WASD moves, mouse or arrow keys aim the crosshair, left click fires, E harvests, B builds, and Space jumps as infantry. Tanks use W/S forward and reverse, A/D steering. Helicopters use Space to climb and Shift to descend. Railway settlement. Explore on foot, build your town, and connect directed railway circuits. Select tracks in overview to add trains. Recruit infantry, tanks, artillery and helicopters with 1–4. Drag to select units in overview, then right-click to move or attack. Middle-drag or WASD moves the strategy camera.');
+    if(model.gameplay?.training)canvas.setAttribute('aria-label','Combat testing battle. Keys 1–4 switch directly between infantry, tank, artillery and helicopter. Q opens the unit roster. WASD moves; mouse or arrow keys aim the crosshair; left click fires; E activates your unit ability. Hold right click for sights; artillery right click toggles elevated targeting from behind the gun. Space jumps and Shift runs as infantry. Tanks use W/S forward and reverse, A/D steering. Helicopters use Space to climb and Shift to descend or land. V switches between ground and overview. Both armies advance, fight and continuously respawn at their rear lines.');
+    else if(settlement&&!military?.matchMode)canvas.setAttribute('aria-label','Railway settlement. V switches between your traveller and overview. WASD moves, Shift runs, Space jumps, and the mouse or arrow keys look around. E or left click harvests nearby trees or ore. B builds a house in front of you. Select tracks in overview to add trains; T plans a railway.');
+    else if(settlement)canvas.setAttribute('aria-label','Team match. V changes between field control and map command; Q chooses a unit. WASD moves, mouse or arrow keys aim the crosshair, left click fires, E activates your unit ability, F harvests, B builds, and Space jumps as infantry. Tanks use W/S forward and reverse, A/D steering. Helicopters use Space to climb and Shift to descend. Railway settlement. Explore on foot, build your town, and connect directed railway circuits. Select tracks in overview to add trains. Recruit infantry, tanks, artillery and helicopters with 1–4. Drag to select units in overview, then right-click to move or attack. Middle-drag or WASD moves the strategy camera.');
     else canvas.setAttribute('aria-label',artCanvasDescription);
     if(document.activeElement===document.body)canvas.focus({preventScroll:true});
     if(loopGameplay()){

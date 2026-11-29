@@ -98,7 +98,7 @@ test('a nearby ridge stops a lower muzzle ray without changing a clear artillery
   const enemy=f.sim.units.find(u=>u.id==='target'),point={x:0,y:.35,z:7};f.sim.possess('teal','soldier');tick(f.sim,3,()=>aim(f.sim,point));f.sim.drainEvents();tick(f.sim,.5,()=>aim(f.sim,point,{fire:true}));
   const shot=f.sim.drainEvents().find(e=>e.type==='shot');assert.equal(shot.blocked,true);assert.ok(Math.abs(shot.to.z-3)<.002);assert.equal(enemy.hp,enemy.maxHp);
   f.sim.possess('teal','artillery');const landing={x:8,y:0,z:20};tick(f.sim,3,()=>aim(f.sim,landing));f.sim.drainEvents();tick(f.sim,.05,()=>aim(f.sim,landing,{fire:true}));
-  const shell=f.sim.drainEvents().find(e=>e.type==='shot');assert.equal(shell.blocked,false);assert.ok(shell.arcHeight>.7);assert.ok(Math.abs(shell.to.z-20)<.01);f.sim.dispose();
+  const shell=f.sim.drainEvents().find(e=>e.type==='shot');assert.equal(shell.blocked,false);assert.ok(shell.arcHeight>0);assert.ok(Math.abs(shell.to.z-20)<.01);f.sim.dispose();
 });
 
 for(const [name,input,check] of [
@@ -151,7 +151,7 @@ test('infantry runs a third faster with a distinct faster sprint that aiming can
 });
 
 test('heavy tanks reach a higher cruise speed through slow acceleration rather than a speed snap',()=>{
-  assert.equal(MILITARY_RULES.tank.range,110);assert.equal(MILITARY_RULES.artillery.range,50);assert.equal(MILITARY_RULES.tank.speed,9);
+  assert.equal(MILITARY_RULES.tank.range,110);assert.equal(MILITARY_RULES.artillery.range,80);assert.equal(MILITARY_RULES.tank.speed,9);
   const f=fixture([at('tank')]),unit=f.sim.units.find(u=>u.id==='tank');f.sim.possess('teal','tank');
   tick(f.sim,1,()=>f.sim.setDirectControl('teal',{forward:1,aimYaw:0}));assert.ok(unit.speed>1.9&&unit.speed<=2+.001);assert.ok(unit.z<1.1);
   tick(f.sim,5,()=>f.sim.setDirectControl('teal',{forward:1,aimYaw:0}));assert.equal(unit.speed,9);assert.ok(unit.z>33);f.sim.dispose();
@@ -177,7 +177,7 @@ test('fixed twin helicopter guns fire rapidly along the current airframe even be
 });
 
 test('artillery preview is read-only and matches the fired curved path and splash at long range',()=>{
-  const f=fixture([at('artillery')]),unit=f.sim.units.find(u=>u.id==='artillery'),point={x:10,y:0,z:47};f.sim.possess('teal','artillery');
+  const f=fixture([at('artillery')]),unit=f.sim.units.find(u=>u.id==='artillery'),point={x:10,y:0,z:76};f.sim.possess('teal','artillery');
   tick(f.sim,5,()=>aim(f.sim,point));f.sim.drainEvents();const before=JSON.stringify(unit),stats=f.sim.stats,preview=f.sim.aimPreview('teal');
   assert.ok(preview.valid);assert.equal(preview.splash,MILITARY_RULES.artillery.splash);assert.ok(preview.arcHeight>5);assert.ok(Math.hypot(preview.to.x-point.x,preview.to.y-point.y,preview.to.z-point.z)<.03);
   for(let i=0;i<10;i++)assert.deepEqual(f.sim.aimPreview('teal'),preview);assert.equal(JSON.stringify(unit),before);assert.deepEqual(f.sim.stats,stats);assert.deepEqual(f.sim.drainEvents(),[]);
@@ -189,7 +189,7 @@ test('artillery preview is read-only and matches the fired curved path and splas
 test('artillery preview marks its blind radius and out-of-range aim invalid while showing the range edge',()=>{
   const f=fixture([at('artillery')]);f.sim.possess('teal','artillery');
   f.sim.setDirectControl('teal',{aimAt:{x:0,y:0,z:1},aimYaw:0});assert.equal(f.sim.aimPreview('teal').valid,false);
-  const point={x:0,y:0,z:190};tick(f.sim,5,()=>aim(f.sim,point));const preview=f.sim.aimPreview('teal');assert.equal(preview.valid,false);assert.equal(preview.range,50);assert.equal(preview.minRange,10);assert.ok(Math.abs(preview.aimAt.z-50)<.01);assert.ok(Math.abs(preview.to.z-50)<.01);f.sim.drainEvents();tick(f.sim,1,()=>aim(f.sim,point,{fire:true}));assert.equal(f.sim.drainEvents().filter(e=>e.type==='shot').length,0);f.sim.dispose();
+  const point={x:0,y:0,z:190};tick(f.sim,5,()=>aim(f.sim,point));const preview=f.sim.aimPreview('teal');assert.equal(preview.valid,false);assert.equal(preview.range,80);assert.equal(preview.minRange,10);assert.ok(Math.abs(preview.aimAt.z-80)<.01);assert.ok(Math.abs(preview.to.z-80)<.01);f.sim.drainEvents();tick(f.sim,1,()=>aim(f.sim,point,{fire:true}));assert.equal(f.sim.drainEvents().filter(e=>e.type==='shot').length,0);f.sim.dispose();
 });
 
 test('fixed twin gun kinematics ignore legacy weapon articulation and use static twenty-five-unit convergence',()=>{
@@ -279,5 +279,5 @@ test('artillery already intersecting cover emits a finite immediate impact traje
 test('fixed-speed artillery accounts for target elevation and rejects physically unreachable high targets',()=>{
   const f=fixture([at('artillery')]),point={x:0,y:6,z:35};f.sim.possess('teal','artillery');tick(f.sim,4,()=>aim(f.sim,point));const preview=f.sim.aimPreview('teal');assert.ok(preview.valid);assert.ok(Math.hypot(preview.to.x-point.x,preview.to.y-point.y,preview.to.z-point.z)<1e-5);f.sim.drainEvents();tick(f.sim,.05,()=>aim(f.sim,point,{fire:true}));const shot=f.sim.drainEvents().find(e=>e.type==='shot');assert.ok(shot);assert.equal(shot.duration,preview.duration);
   const a=shot.localFrom,b=shot.localTo,t=shot.duration;assert.ok(Math.abs(Math.hypot((b.x-a.x)/t,(b.y-a.y)/t+ARTILLERY_BALLISTICS.gravity*t/2,(b.z-a.z)/t)-ARTILLERY_BALLISTICS.muzzleSpeed)<1e-8);
-  const high={x:0,y:25,z:45};tick(f.sim,4,()=>aim(f.sim,high));const invalid=f.sim.aimPreview('teal');assert.equal(invalid.valid,false);assert.ok(Object.values(invalid.to).every(Number.isFinite));f.sim.drainEvents();tick(f.sim,1,()=>aim(f.sim,high,{fire:true}));assert.equal(f.sim.drainEvents().filter(e=>e.type==='shot').length,0);assert.equal(solveArtilleryFlight(45,25).valid,false);f.sim.dispose();
+  const high={x:0,y:50,z:45};tick(f.sim,4,()=>aim(f.sim,high));const invalid=f.sim.aimPreview('teal');assert.equal(invalid.valid,false);assert.ok(Object.values(invalid.to).every(Number.isFinite));f.sim.drainEvents();tick(f.sim,1,()=>aim(f.sim,high,{fire:true}));assert.equal(f.sim.drainEvents().filter(e=>e.type==='shot').length,0);assert.equal(solveArtilleryFlight(45,50).valid,false);f.sim.dispose();
 });

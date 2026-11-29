@@ -198,6 +198,8 @@ test('the live ledger combines materials, mining changes the action, and legacy 
     assert.match(nodes['stock-symbol'].innerHTML,/data-material="wood"/);assert.match(nodes['stock-symbol'].innerHTML,/data-material="ore"/);
     assert.equal(nodes['cost-symbol'].innerHTML,nodes['stock-symbol'].innerHTML);assert.equal(nodes['house-cost'].parentElement.getAttribute('aria-label'),'8 resources');
     assert.equal(buttons.axe.querySelector('[data-action-label]').textContent,'Mine');assert.match(buttons.axe.getAttribute('aria-label'),/Mine nearby ore/);
+    hud.update({combat:true});assert.equal(buttons.axe.querySelector('[data-action-key]').textContent,'F');assert.equal(buttons.axe.getAttribute('aria-keyshortcuts'),'F');assert.equal(buttons.axe.title,'Mine · F');assert.match(buttons.axe.getAttribute('aria-label'),/F\./);
+    hud.update({combat:false});assert.equal(buttons.axe.querySelector('[data-action-key]').textContent,'E');assert.equal(buttons.axe.getAttribute('aria-keyshortcuts'),'E');
     assert.equal(hud.root.dataset.target,'true');
     hud.update({resources:{resources:0,food:1,gold:8,resourceNet:-7},rates:{resources:-5,food:2.5,gold:-2},buildCost:{resources:8,food:2},productionClock:{daytime:false,secondsRemaining:360,interval:60},dayPhase:'night'});
     assert.equal(nodes.logs.textContent,'0','obsolete net/debt fields cannot replace the actual balance');assert.equal(nodes.logs.dataset.negative,undefined);assert.equal(nodes['resources-rate'].textContent,'−5/min');assert.equal(nodes['resources-rate'].dataset.tone,'negative');

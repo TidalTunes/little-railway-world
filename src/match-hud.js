@@ -5,11 +5,12 @@ const names={soldier:'Infantry',tank:'Tank',artillery:'Artillery',helicopter:'He
 
 /** Role decisions and body handoffs are explicit actions, separate from camera
  * movement. Only eligible, unoccupied bodies enter the deployment roster. */
-export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation,onView,onCursor,onResume,training=false}){
+export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation,onView,onCursor,onResume,onAbility,training=false}){
   const doc=parent.ownerDocument,root=doc.createElement('aside');root.className='match-hud';
   root.setAttribute('aria-label',training?'Test range controls':'Team and field command');root.dataset.training=String(!!training);
   root.innerHTML=`<div class="match-banner"><i aria-hidden="true">◆</i><span data-match="team"></span><span class="match-role" data-match="role"></span></div>
     <div class="match-body" data-match="body"><span class="match-body-name" data-match="body-name"></span><span class="match-health"><i data-match="health"></i></span>
+      <button class="match-ability" data-match="ability" data-action="ability" aria-keyshortcuts="E" hidden><kbd>E</kbd><span class="match-ability-copy"><strong data-match="ability-name"></strong><small data-match="ability-state"></small></span><span class="match-ability-meter" aria-hidden="true"><i data-match="ability-progress"></i></span></button>
       <button data-action="picker" title="Choose a unit · Q"><kbd>Q</kbd> Switch unit</button><button data-action="view"><kbd>V</kbd><span data-match="view-label">Map</span></button></div>
     <div class="match-capture" data-match="capture" hidden><span data-match="capture-label"></span><div><i data-match="capture-progress"></i></div></div>
     <div class="match-crosshair" data-match="crosshair" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><b class="match-crosshair-dot"></b></div>
@@ -73,7 +74,7 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
       const action=button.dataset.decision,event=decision;dismiss();
       if(action==='tps')onRole?.('tps');if(action==='accept'||action==='decline')onInvitation?.(event,action==='accept');return;
     }
-    const action=button.dataset.action;if(action==='picker')togglePicker();else if(action==='close-picker')togglePicker(false);else if(action==='view')onView?.();else if(action==='previous'){page--;renderRoster();}else if(action==='next'){page++;renderRoster();}
+    const action=button.dataset.action;if(action==='ability')onAbility?.();else if(action==='picker')togglePicker();else if(action==='close-picker')togglePicker(false);else if(action==='view')onView?.();else if(action==='previous'){page--;renderRoster();}else if(action==='next'){page++;renderRoster();}
   }
   root.addEventListener('click',click);const stop=event=>event.stopPropagation();for(const name of ['pointerdown','pointerup','wheel','keydown','keyup'])root.addEventListener(name,stop);
   return {root,togglePicker,get modal(){return open||!!decision;},get pickerOpen(){return open;},
@@ -93,6 +94,16 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
       if(capture){write(nodes['capture-label'],`${capture.contested?'Contested':'Capturing'} · ${capture.name??'Enemy city'}`);nodes['capture-progress'].style.width=`${Math.min(1,capture.progress)*100}%`;}
       write(nodes['body-name'],unit?names[unit.kind]:'Choose a unit');
       nodes.health.style.width=`${Math.max(0,Math.min(1,(unit?.hp??0)/(unit?.maxHp??MILITARY_RULES[unit?.kind]?.health??1)))*100}%`;
+      const ability=next.ability,abilityVisible=!!next.walking&&!!unit&&!!ability?.enabled;
+      nodes.ability.hidden=!abilityVisible;
+      if(abilityVisible){
+        const active=ability.activeRemaining>0,status=ability.armed?'armed':active?'active':ability.ready?'ready':'cooldown';
+        const label=ability.armed?'Next shot':active?`${Math.ceil(ability.activeRemaining)}s active`:ability.ready?'Ready':`${Math.ceil(ability.remaining)}s`;
+        write(nodes['ability-name'],ability.name);write(nodes['ability-state'],label);nodes.ability.dataset.state=status;
+        nodes.ability.disabled=!ability.ready||!!next.building||!!next.transitioning||open||!!decision;
+        nodes.ability.setAttribute('aria-label',`${ability.name}. ${ability.armed?'Armed for your next shot':active?`Active for ${Math.ceil(ability.activeRemaining)} seconds`:ability.ready?'Ready. Press E':`Ready in ${Math.ceil(ability.remaining)} seconds`}.`);
+        nodes['ability-progress'].style.transform=`scaleX(${ability.ready||ability.armed?1:Math.max(0,Math.min(1,1-ability.remaining/Math.max(1,ability.cooldown)))})`;
+      }
       write(nodes['view-label'],training?(next.walking?'Map':'Control'):tps?'Deploy':next.walking?'Map':'Control');write(nodes['picker-title'],training?'Test units':tps?'Allied units':'Your units');
       nodes.crosshair.hidden=!!next.overhead||!next.walking||next.building||!unit||open||!!decision;
       if(noticeTime>0){noticeTime-=dt;if(noticeTime<=0)nodes.notice.hidden=true;}

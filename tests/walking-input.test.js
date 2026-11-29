@@ -335,7 +335,15 @@ test('relative mouse movement cancels a drag click even when client coordinates 
   assert.equal(f.input.sample().fire,true);assert.equal(f.input.sample().fire,false);assert.equal(f.input.sample().swing,false);
   f.canvas.dispatch('pointerdown',{button:0});assert.equal(f.input.sample().fire,true);assert.equal(f.input.sample().fire,true);
   f.window.dispatch('blur');assert.equal(f.input.sample().fire,false);
-  f.key('e');assert.equal(f.input.sample().swing,true);
+  f.key('e');assert.equal(f.input.sample().swing,false,'E is reserved for the unit ability in combat');
+  f.key('f');assert.equal(f.input.sample().swing,true);
+  f.key('f',{repeat:true});assert.equal(f.input.sample().swing,false,'harvesting still fires once per key press');
+  f.window.dispatch('keyup',{key:'f'});f.key('f');assert.equal(f.input.sample().swing,true);
+});
+
+test('combat harvesting does not capture F in strategy view',t=>{
+  const f=fixture(t,{initialActive:false,combat:()=>true});
+  assert.equal(f.key('f').defaultPrevented,false);assert.deepEqual(f.bubbleKeys,['f']);assert.equal(f.input.sample().swing,false);
 });
 
 test('holding secondary aim and primary fire together survives either button release',t=>{

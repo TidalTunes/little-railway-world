@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {C} from './palette.js';
 import {applySceneStyle} from './scene-style.js';
+import {militaryProjectileLocalPoint} from './military-abilities.js';
 
-const DURATIONS=Object.freeze({tracer:.08,shell:.7,arc:1.4,rocket:.8});
+const DURATIONS=Object.freeze({tracer:.08,shell:.7,arc:1.4,rocket:.8,piercing:.7,helix:.8});
 const SURFACES=new Set(['grass','sand','water','stone']);
 const CONTACTS=new Set(['footstep','track','vehicle-track','rotor']);
 const TRAIL_STEP=.075,TAU=Math.PI*2;
+const PIERCE=new THREE.Color('#dcf7ff');
 const HOT=new THREE.Color('#fff3bd'),BULLET=new THREE.Color('#d5d2b9'),FLAME=new THREE.Color('#ff9b36'),EMBER=new THREE.Color('#e96c28');
 const noise=n=>{const value=Math.sin(n*127.1+311.7)*43758.5453;return value-Math.floor(value);};
 const clamp=(value,low,high)=>Math.max(low,Math.min(high,value));
@@ -91,6 +93,7 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     const previous=emissionTransform;emissionTransform=transform??null;try{return operation();}finally{emissionTransform=previous;}
   }
   function stamp(slot){slot.transformed=!!emissionTransform;if(emissionTransform){slot.transform??=new THREE.Matrix4();slot.transform.copy(emissionTransform);}}
+  const poseAhead=new THREE.Vector3(),poseBehind=new THREE.Vector3(),streakStart=new THREE.Vector3();
   const position=new THREE.Vector3(),direction=new THREE.Vector3(),scale=new THREE.Vector3(),rotation=new THREE.Quaternion(),matrix=new THREE.Matrix4();
   const forward=new THREE.Vector3(0,0,1),up=new THREE.Vector3(0,1,0),color=new THREE.Color(),inputColor=new THREE.Color();
   function batch(name,geometry,size,basic=false){
@@ -116,6 +119,7 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.a*=pow(abs(normalize(vGlowNormal).z),3.0);');
   };
   glowBatch.mesh.material.customProgramCacheKey=()=>`${glowKey}:soft-glow-v1`;
+  const streakBatch=batch('streaks',new THREE.BoxGeometry(1,1,1),maxProjectiles+maxParticles,true);
   const particleBatch=batch('particles',new THREE.IcosahedronGeometry(1,0),maxParticles);
   const markBatch=batch('marks',new THREE.CircleGeometry(1,8).rotateX(-Math.PI/2),maxMarks);
   const trackShape=new THREE.InstancedBufferAttribute(new Float32Array(maxMarks),1).setUsage(THREE.DynamicDrawUsage);markBatch.mesh.geometry.setAttribute('effectTrack',trackShape);
@@ -156,7 +160,7 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     maskTexture.needsUpdate=true;groundTracks.revision++;
   }
   markBatch.mesh.material.polygonOffset=true;markBatch.mesh.material.polygonOffsetFactor=-1;markBatch.mesh.material.polygonOffsetUnits=-1;
-  const batches=[shellBatch,rocketBatch,lightBatch,glowBatch,particleBatch,markBatch];
+  const batches=[shellBatch,rocketBatch,lightBatch,glowBatch,particleBatch,markBatch,streakBatch];
   function acquire(target){
     if(!target.slots.length)return null;
     let slot;
@@ -184,9 +188,9 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     if(typeof value==='string'&&(/^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(value)||Object.hasOwn(THREE.Color.NAMES,value.toLowerCase()))){inputColor.set(value.toLowerCase());return true;}
     return false;
   }
-  function particle({born=time,life=.5,x,y,z,vx=0,vy=0,vz=0,gravity=0,size=.1,aspect=1,heading=0,spin=0,alpha=.5,tint=C.soilLight,mode='dust',glow=true}){
+  function particle({born=time,life=.5,x,y,z,vx=0,vy=0,vz=0,gravity=0,size=.1,aspect=1,heading=0,spin=0,alpha=.5,tint=C.soilLight,mode='dust',glow=true,dx=0,dy=0,dz=1,length=0}){
     const slot=acquire(particles);if(!slot)return;
-    Object.assign(slot,{born,life,x,y,z,vx,vy,vz,gravity,size,aspect,heading,spin,alpha,mode,glow,r:tint.r,g:tint.g,b:tint.b});
+    Object.assign(slot,{born,life,x,y,z,vx,vy,vz,gravity,size,aspect,heading,spin,alpha,mode,glow,dx,dy,dz,length,r:tint.r,g:tint.g,b:tint.b});
     particles.nextExpiry=Math.min(particles.nextExpiry,born+life);
   }
   function mark({born=time,life=3,x,y,z,sx=.2,sz=.2,heading=0,alpha=.2,tint=C.soil,expand=0,flatten=false}){
@@ -196,6 +200,14 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
   }
   function pose(shot,at){
     const u=clamp((at-shot.born)/shot.duration,0,1);
+    if(shot.kind==='helix'){
+      militaryProjectileLocalPoint(shot,u,position);
+      militaryProjectileLocalPoint(shot,Math.min(1,u+.001),poseAhead);
+      militaryProjectileLocalPoint(shot,Math.max(0,u-.001),poseBehind);
+      direction.subVectors(poseAhead,poseBehind);
+      if(direction.lengthSq()<1e-16)direction.copy(forward);else direction.normalize();
+      return;
+    }
     position.set(shot.fx+(shot.tx-shot.fx)*u,shot.fy+(shot.ty-shot.fy)*u+4*shot.height*u*(1-u),shot.fz+(shot.tz-shot.fz)*u);
     direction.set(shot.tx-shot.fx,shot.ty-shot.fy+4*shot.height*(1-2*u),shot.tz-shot.fz);
     if(direction.lengthSq()<1e-16)direction.copy(forward);else direction.normalize();
@@ -206,21 +218,30 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     const surface=input.surface??'grass';if(!SURFACES.has(surface)||!readColor(input.color,input.kind==='tracer'?C.gold:C.metal))return reject('invalid-appearance');
     if(input.duration!==undefined&&(!Number.isFinite(input.duration)||input.duration<=0||input.duration>10)
       ||input.arcHeight!==undefined&&(!Number.isFinite(input.arcHeight)||input.arcHeight<0||input.arcHeight>100)
-      ||input.groundY!==undefined&&!coordinate(input.groundY))return reject('invalid-trajectory');
+      ||input.groundY!==undefined&&!coordinate(input.groundY)
+      ||input.helixPhase!==undefined&&!Number.isFinite(input.helixPhase)
+      ||input.helixRadius!==undefined&&(!Number.isFinite(input.helixRadius)||input.helixRadius<0||input.helixRadius>5)
+      ||input.helixTurns!==undefined&&(!Number.isFinite(input.helixTurns)||input.helixTurns<0||input.helixTurns>12))return reject('invalid-trajectory');
     const shot=acquire(projectiles);if(!shot)return {ok:false,code:'capacity-zero'};
     const {from,to,kind}=input,distance=Math.hypot(to.x-from.x,to.y-from.y,to.z-from.z);
     Object.assign(shot,{kind,surface,born:time,duration:input.duration??(kind==='tracer'?clamp(distance/180,.025,.4):DURATIONS[kind]),fx:from.x,fy:from.y,fz:from.z,tx:to.x,ty:to.y,tz:to.z,
       height:input.arcHeight??(kind==='arc'?clamp(distance*.35,1.5,12):0),groundY:input.groundY??to.y,nextTrail:1,r:inputColor.r,g:inputColor.g,b:inputColor.b});
+    shot.localFrom??={};shot.localTo??={};Object.assign(shot.localFrom,from);Object.assign(shot.localTo,to);
+    shot.projectileId=input.projectileId??null;shot.terminalAt=Infinity;
+    shot.arcHeight=shot.height;shot.helixPhase=input.helixPhase??0;shot.helixRadius=kind==='helix'?(input.helixRadius??.6):0;shot.helixTurns=input.helixTurns??3;
     const id=shot.serial;fired++;
     const bullet=kind==='tracer',strength=bullet?.045:kind==='arc'?.42:.29;
     particle({x:from.x,y:from.y,z:from.z,life:bullet?.045:.12,size:strength,aspect:1.3,tint:bullet?BULLET:HOT,alpha:bullet?.7:1,mode:'flash',glow:!bullet,heading:noise(id)*TAU});
     if(!bullet)particle({x:from.x,y:from.y,z:from.z,life:.20,size:strength*.9,tint:FLAME,alpha:.85,mode:'flash'});
     return {ok:true,id,duration:shot.duration};
   }
-  function impact(shot){
+  function impact(shot,point){
+    if(shot.kind==='piercing')streak(shot,time,point);
+    if(point){shot.tx=point.x;shot.ty=point.y;shot.tz=point.z;}
     impacts++;lastImpact={id:shot.serial,kind:shot.kind,surface:shot.surface,x:shot.tx,y:shot.ty,z:shot.tz,time};
     const water=shot.surface==='water',stone=shot.surface==='stone',sand=shot.surface==='sand';
-    const count=shot.kind==='tracer'?3:shot.kind==='arc'?12:8,force=shot.kind==='tracer'?.38:shot.kind==='arc'?1.3:1;
+    const nonExplosive=shot.kind==='tracer'||shot.kind==='piercing';
+    const count=nonExplosive?3:shot.kind==='arc'?12:8,force=nonExplosive?.38:shot.kind==='arc'?1.3:1;
     const tint=water?C.foam:stone?C.rockLight:sand?C.sand:C.soilLight;
     for(let index=0;index<count;index++){
       const seed=shot.serial*31+index*7,angle=noise(seed)*TAU,speed=(.32+noise(seed+1)*.9)*force;
@@ -230,7 +251,7 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
         aspect:water?2.5:stone?1.3:.8,heading:angle,spin:stone?3:0,tint,alpha:water?.75:stone?.85:.42,mode:water?'splash':stone?'chip':'dust'});
     }
     if(!water){
-      const explosive=shot.kind!=='tracer';
+      const explosive=!nonExplosive;
       if(explosive||stone)particle({x:shot.tx,y:shot.ty+.15,z:shot.tz,life:explosive?.22:.045,size:explosive?.7*force:.035,tint:explosive?HOT:BULLET,alpha:explosive?1:.6,mode:'flash',glow:explosive});
       if(explosive)for(let i=0;i<5;i++){
         const angle=noise(shot.serial*13+i)*TAU,speed=.5+noise(shot.serial+i)*1.2;
@@ -241,7 +262,17 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
       alpha:water?.18:stone?.14:.22,tint:water?C.foam:stone?C.rockDark:C.soil,expand:water?3:.12});
     release(projectiles,shot);dirty=true;
   }
+  function streak(shot,at,endPoint){
+    const start=Math.max(shot.born,shot.born+(shot.nextTrail-1)*TRAIL_STEP);
+    if(at<=start&&!endPoint)return;
+    pose(shot,start);streakStart.copy(position);if(endPoint)position.copy(endPoint);else pose(shot,at);
+    const length=position.distanceTo(streakStart);if(length<1e-7)return;
+    direction.subVectors(position,streakStart).normalize();
+    position.add(streakStart).multiplyScalar(.5);
+    particle({x:position.x,y:position.y,z:position.z,born:at,life:.55,size:.035,length,dx:direction.x,dy:direction.y,dz:direction.z,tint:PIERCE,alpha:.85,mode:'streak',glow:false});
+  }
   function trail(shot){
+    if(shot.kind==='piercing'){streak(shot,time);shot.nextTrail++;return;}
     pose(shot,time);const seed=shot.serial*67+shot.nextTrail*13;
     particle({x:position.x,y:position.y,z:position.z,born:time,life:.42+noise(seed)*.2,size:.09+noise(seed+1)*.035,
       vx:(noise(seed+2)-.5)*.12,vy:.16,vz:(noise(seed+3)-.5)*.12,tint:C.rockLight,alpha:.3,mode:'smoke'});
@@ -326,11 +357,21 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     for(const shot of projectiles.slots)if(shot.active){
       pose(shot,time);rotation.setFromUnitVectors(forward,direction);
       if(shot.kind==='tracer'){scale.set(.012,.012,.46);write(lightBatch,shot,.76,BULLET);}
-      else{scale.setScalar(shot.kind==='rocket'?1.45:shot.kind==='arc'?1.2:1);write(shot.kind==='rocket'?rocketBatch:shellBatch,shot,1);}
-      if(shot.kind!=='tracer'){scale.setScalar(shot.kind==='rocket'?.43:.32);write(glowBatch,shot,.5,HOT);}
+      else if(shot.kind==='piercing'){
+        scale.set(.035,.035,.9);write(lightBatch,shot,1,PIERCE);
+        const end=time,start=Math.max(shot.born,shot.born+(shot.nextTrail-1)*TRAIL_STEP);
+        pose(shot,start);streakStart.copy(position);pose(shot,end);const length=position.distanceTo(streakStart);
+        if(length>1e-7){position.add(streakStart).multiplyScalar(.5);scale.set(.035,.035,length);write(streakBatch,shot,.85,PIERCE);}
+      }
+      else{const rocket=shot.kind==='rocket'||shot.kind==='helix';scale.setScalar(rocket?1.45:shot.kind==='arc'?1.2:1);write(rocket?rocketBatch:shellBatch,shot,1);}
+      if(shot.kind!=='tracer'&&shot.kind!=='piercing'){scale.setScalar(shot.kind==='rocket'||shot.kind==='helix'?.43:.32);write(glowBatch,shot,.5,HOT);}
     }
     for(const slot of particles.slots)if(slot.active){
       const age=time-slot.born,u=clamp(age/slot.life,0,1),fade=(1-u)*(1-u);
+      if(slot.mode==='streak'){
+        position.set(slot.x,slot.y,slot.z);direction.set(slot.dx,slot.dy,slot.dz);rotation.setFromUnitVectors(forward,direction);
+        scale.set(slot.size*(1+u*.3),slot.size*(1+u*.3),slot.length);write(streakBatch,slot,slot.alpha*fade);continue;
+      }
       position.set(slot.x+slot.vx*age,Math.max(slot.y,slot.y+slot.vy*age-.5*slot.gravity*age*age),slot.z+slot.vz*age);
       rotation.setFromAxisAngle(up,slot.heading+slot.spin*age);
       const size=slot.size*(slot.mode==='flash'?1+u*.6:slot.mode==='chip'||slot.mode==='splash'?1-u*.25:1+u*1.8);
@@ -379,18 +420,32 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
       while(true){
         let next=null,at=Infinity,isTrail=false;
         for(const shot of projectiles.slots)if(shot.active){
-          const impactAt=shot.born+shot.duration,trailAt=shot.kind==='rocket'&&shot.nextTrail*TRAIL_STEP<shot.duration?shot.born+shot.nextTrail*TRAIL_STEP:Infinity;
+          const impactAt=Math.min(shot.born+shot.duration,shot.terminalAt),trailAt=(shot.kind==='rocket'||shot.kind==='helix'||shot.kind==='piercing')&&shot.nextTrail*TRAIL_STEP<shot.duration?shot.born+shot.nextTrail*TRAIL_STEP:Infinity;
           const eventAt=Math.min(impactAt,trailAt);
           if(eventAt<=end&&(eventAt<at||eventAt===at&&shot.serial<(next?.serial??Infinity))){next=shot;at=eventAt;isTrail=trailAt<impactAt;}
         }
         if(!next)break;
-        time=at;expire();transformed({transform:next.transformed?next.transform:null},()=>{if(isTrail)trail(next);else impact(next);});
+        time=at;expire();transformed({transform:next.transformed?next.transform:null},()=>{if(isTrail)trail(next);else impact(next,Number.isFinite(next.terminalAt)?next.terminalPoint:null);});
       }
       time=end;expire();
       for(const target of allPools)if(count(target)){dirty=true;break;}
     }
     if(dirty)draw();
     updateLights(options);
+  }
+  function finish(input){
+    if(disposed)return{ok:false,code:'disposed'};
+    if(input?.projectileId==null||!pointValid(input.position))return reject('invalid-impact');
+    const shot=projectiles.slots.find(slot=>slot.active&&slot.projectileId===input.projectileId);
+    if(!shot)return{ok:false,code:'not-active'};
+    if(input.defer){
+      // Helix offsets are perpendicular to the launch line, so its axial
+      // projection recovers exact flight progress even between sweep samples.
+      const dx=shot.tx-shot.fx,dy=shot.ty-shot.fy,dz=shot.tz-shot.fz,length=dx*dx+dy*dy+dz*dz;
+      const p=input.position,u=length>1e-12?clamp(((p.x-shot.fx)*dx+(p.y-shot.fy)*dy+(p.z-shot.fz)*dz)/length,0,1):0;
+      shot.terminalAt=Math.max(time,shot.born+shot.duration*u);shot.terminalPoint??={};Object.assign(shot.terminalPoint,p);return{ok:true};
+    }
+    return transformed({transform:shot.transformed?shot.transform:null},()=>{impact(shot,input.position);return{ok:true};});
   }
   function clear(){
     if(disposed)return;
@@ -399,7 +454,7 @@ export function createMilitaryEffects(parent,{maxProjectiles=48,maxParticles=256
     for(const light of lights)light.intensity=0;
   }
   function count(target){return target.active;}
-  return {root,groundTracks,updateGroundTracks,fire:input=>transformed(input,()=>fire(input)),contact:input=>transformed(input,()=>contact(input)),burst:input=>transformed(input,()=>burst(input)),update,clear,
+  return {root,groundTracks,updateGroundTracks,fire:input=>transformed(input,()=>fire(input)),contact:input=>transformed(input,()=>contact(input)),burst:input=>transformed(input,()=>burst(input)),update,clear,finish,
     get stats(){
       const active={projectiles:count(projectiles),particles:count(particles),marks:count(marks)};let drawCalls=0;
       for(const target of batches)if(target.mesh.visible&&target.mesh.count)drawCalls++;

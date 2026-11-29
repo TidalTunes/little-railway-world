@@ -16,7 +16,7 @@ export const MILITARY_MOTION=Object.freeze({
 export const militaryAngle=value=>Math.atan2(Math.sin(value),Math.cos(value));
 export const militaryApproach=(value,target,step)=>value+Math.max(-step,Math.min(step,target-value));
 export const militaryTurn=(value,target,step)=>militaryAngle(value+Math.max(-step,Math.min(step,militaryAngle(target-value))));
-export const ARTILLERY_BALLISTICS=Object.freeze({gravity:18,muzzleSpeed:30});
+export const ARTILLERY_BALLISTICS=Object.freeze({gravity:18,muzzleSpeed:40});
 /** Solve the lower of the two ballistic arcs at one fixed muzzle speed.
  * Impossible targets retain a finite edge trajectory for invalid previews. */
 export function solveArtilleryFlight(horizontal,vertical=0){

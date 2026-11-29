@@ -59,13 +59,14 @@ export function createWalkingInput(canvas,{isActive,onToggle,onExit,onKey=()=>fa
       consume(event);if(!event.repeat){const entering=!active;clear();onToggle();if(entering)requestLook();}return;
     }
     if(!active)return;
-    if(['w','a','s','d',' ','e','shift','arrowleft','arrowright','arrowup','arrowdown'].includes(key)){
+    const harvestKey=combat()?'f':'e';
+    if(['w','a','s','d',' ',harvestKey,'shift','arrowleft','arrowright','arrowup','arrowdown'].includes(key)){
       if(key===' '&&!keys.has(key)&&!event.repeat)pendingJump=true;
-      if(key==='e'&&!keys.has(key)&&!event.repeat)pendingSwing=true;
+      if(key===harvestKey&&!keys.has(key)&&!event.repeat)pendingSwing=true;
       keys.add(key);consume(event);
     }else if(key==='escape'||key==='home'){
       consume(event);clear();onExit();
-    }else if(['f','r','[',']','+','-','=','_'].includes(key))consume(event);
+    }else if(['e','f','r','[',']','+','-','=','_'].includes(key))consume(event);
   },true);
   const keyUp=event=>{keys.delete(event.key.toLowerCase());};
   listen(canvas,'keyup',keyUp);listen(window,'keyup',keyUp);

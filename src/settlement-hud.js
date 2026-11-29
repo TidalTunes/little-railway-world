@@ -98,7 +98,7 @@ const symbols={
 };
 
 const actionIcon={axe:'axe',house:'house',rail:'rail',view:'map',build:'check',cancel:'close','rail-build':'check','rail-cancel':'close','rail-reverse':'reverse'};
-const keyAction=(action,key,label,extra='')=>`<button type="button" data-action="${action}" title="${label} · ${key}" ${extra.includes('aria-label=')?'':`aria-label="${label}"`} ${extra}><span class="settlement-action-icon" data-action-icon aria-hidden="true">${symbols[actionIcon[action]]}</span><span class="settlement-action-label" data-action-label aria-hidden="true">${label}</span><kbd>${key}</kbd></button>`;
+const keyAction=(action,key,label,extra='')=>`<button type="button" data-action="${action}" title="${label} · ${key}" ${extra.includes('aria-label=')?'':`aria-label="${label}"`} ${extra}><span class="settlement-action-icon" data-action-icon aria-hidden="true">${symbols[actionIcon[action]]}</span><span class="settlement-action-label" data-action-label aria-hidden="true">${label}</span><kbd data-action-key>${key}</kbd></button>`;
 
 /** Numeric resources, nearby city growth and keyboard controls share the world
  * palette. Callback events stop here rather than reaching character input.
@@ -241,8 +241,8 @@ export function createSettlementHud({
     buttons.rail.setAttribute('aria-label',`Plan a railway. Costs ${rail.cost} ${rail.costResource}. ${rail.hasCity?'Click two cities, station ends or tracks, or drag between them.':`Grow to ${rail.minHomes} homes first.`}`);
     buttons.axe.setAttribute('aria-pressed',String(tool==='axe'));buttons.house.setAttribute('aria-pressed',String(building));buttons.rail.setAttribute('aria-pressed',String(railPlanning));
     const harvestIcon=targetOre?'ore':'axe',harvestLabel=targetOre?'Mine':'Chop';
-    text(buttons.axe.querySelector('[data-action-label]'),harvestLabel);buttons.axe.title=`${harvestLabel} · E`;
-    const harvestKey=combat?'E':'E or click';
+    const harvestShortcut=combat?'F':'E',harvestKey=combat?'F':'E or click';
+    text(buttons.axe.querySelector('[data-action-label]'),harvestLabel);text(buttons.axe.querySelector('[data-action-key]'),harvestShortcut);buttons.axe.title=`${harvestLabel} · ${harvestShortcut}`;buttons.axe.setAttribute('aria-keyshortcuts',harvestShortcut);
     buttons.axe.setAttribute('aria-label',`${targetOre?'Mine nearby ore':loopMode?'Chop trees or mine ore':'Chop a nearby tree'}. ${harvestKey}.`);
     if(buttons.axe.dataset.icon!==harvestIcon){buttons.axe.querySelector('[data-action-icon]').innerHTML=symbols[harvestIcon];buttons.axe.dataset.icon=harvestIcon;}
     buttons.house.setAttribute('aria-label',`Place a house. Costs ${costLabel}. ${construction.readiness}`);
