@@ -55,36 +55,44 @@ Overview feedback uses small resource and coin symbols at the actual pickup, del
 
 Military purchases consume the same owner-wide Resources and Food used by construction. There is no Gold charge, upkeep, loot or refund for destroyed units.
 
-| Unit / key | Cost | Health | Attack per hit | Attack interval | Range | Blast radius |
-| --- | --- | --- | --- | --- | --- | --- |
-| Infantry / 1 | 1 Resource + 1 Food | 6 | 1 | 0.9 s | 9 | None |
-| Tank / 2 | 20 Resources | 28 | 5 | 1.8 s | 14 | 1.6 |
-| Artillery / 3 | 20 Resources | 12 | 8 | 3.5 s | 24 | 3.8 |
-| Helicopter / 4 | 20 Resources | 18 | 2 | 0.45 s | 15 | 0.65 |
+| Unit / key | City level | Cost | Health | Attack per hit | Attack interval | Range | Blast radius |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Infantry / 1 | 2 | 5 Resources + 3 Food | 2 | 0.5 | 0.15 s | 72 | None |
+| Tank / 2 | 4 | 60 Resources + 10 Food | 28 | 5 | 1.8 s | 110 | 1.6 |
+| Artillery / 3 | 5 | 80 Resources + 15 Food | 12 | 8 | 3.5 s | 80 | 3.8 |
+| Helicopter / 4 | 3 | 50 Resources + 10 Food | 12 | 0.35 | 0.075 s | 75 | None |
 
-Blast damage falls with distance and never hurts friendly units. Tanks have a 4.5-unit minimum range and limited gun depression; artillery has a three-unit minimum range. Aiming and chassis turn limits can delay firing beyond the attack interval. Ground-target accuracy is 76%, 97%, 82% and 90% respectively; against helicopters it is 20%, 72%, 8% and 90%. Projectiles resolve after their travel animation, so moving out of a blast can avoid damage. Helicopters hold a five-unit clearance above the terrain and can cross water.
+These are autonomous unit values from `src/military-simulation.js`. Direct human control grants three times maximum health and 1.5 times movement speed; releasing control preserves the current health percentage. Blast damage falls with distance and never hurts friendly units. Tanks have a 4.5-unit minimum range and limited gun depression; artillery has a ten-unit minimum range. Aiming and chassis turn limits can delay firing beyond the attack interval. Ground-target accuracy is 76%, 97%, 82% and 90% respectively; against helicopters it is 20%, 72%, 8% and 90%. Projectiles resolve after their travel animation, so moving out of a blast can avoid damage. Helicopters start five units above terrain, can cross water, and under direct control can land or climb to twenty units.
 
-Recruitment checks affordability and a clear random spawn before spending. A failed purchase leaves both balances intact. The spawn band extends seven units beyond the city or outpost footprint. Friendly military units inside their own outer spawn boundary take half damage, including units inside the inner city circle. Weapons target military units, including player-controlled bodies; they do not damage buildings, railways or civilian workers. Holding an enemy city uncontested for 20 seconds captures its buildings and production. Infantry and vehicle crews can capture, so helicopters provide access across oceans. Allied owners never damage or capture one another.
+Recruitment checks the city unlock, affordability and a clear random spawn before spending. A failed purchase leaves both balances intact. The spawn band extends seven units beyond an eligible city's footprint. Friendly military units inside their own outer spawn boundary take half damage, including units inside the inner city circle. Weapons target military units, including player-controlled bodies; they do not damage buildings, railways or civilian workers. Holding an enemy city uncontested for 20 seconds captures its buildings and production. Competing armies pause capture progress; noncombat founders cannot advance or block it. Infantry and vehicle crews can capture, so helicopters provide access across oceans. Allied owners never damage or capture one another.
 
 In overview, left click or drag selects owned units, Shift adds to the selection, and right click gives a move or attack order. Automatic target acquisition works without an explicit attack order. Middle-button camera dragging and WASD panning remain available. Purchases also work through the illustrated right-hand unit bar.
 
-In a team match, rival commanders first grow to a level-two city, then recruit gradually with a total military budget of 55 Resources. Their mix includes two vehicle types and infantry. Each purchase preserves at least eight Resources and two Food for construction; field-only bots possess existing allied units instead of recruiting. Offensive orders begin after 45 seconds; before then the army stages around its city and can defend against nearby enemies. Gray farming villages do not recruit armies.
+Rival recruitment uses the economic planner's current construction and railway reserves, with no lifetime spending cap. Bots alternate housing expansion and mustering, buy infantry screens before saving for unlocked vehicles, and prioritize emergency infantry when a threatened city has too few defenders. Allies choose a shared offensive city and redirect toward threatened friendly cities. Attack-move troops stop for reachable enemies with a clear firing lane, then continue toward the objective. Field-only bots possess available allied units instead of recruiting; gray villages do not recruit armies.
 
 ## Rival settlers
 
-Rivals use ordinary physical movement, tree chopping, house placement, track costs and train purchases. They grow to six homes first, choose a reachable useful partner, fund both directions and retain enough resources for a train. They prefer food-producing gray villages, then use distance to choose practical connections. Once a train runs, they grow toward fifteen homes. Browser route validation runs through the same asynchronous planner as player construction; one pending bot request is allowed at a time.
+Rivals use ordinary physical movement, tree chopping, ore mining, house placement, track costs and train purchases. They receive the same opening wallet and production rules as the human, with no extra resource grants. Founders gather toward an explicit reserve and resume when construction, trains or recruitment spend it. Mining uses the same persistent deposits, reach and cooldown as the player. A founder steps off its own cleared blueprint before building, and unrelated town changes do not restart its local site search.
 
-There are no industry-specific bot policies in this version. A desert rival has the same resource balance and passive rate as a forest rival. Guaranteed small groves let every rival gather opening construction resources without an artificial wallet grant. Desert groves use harvestable cacti, which share tree chopping and regrowth rules; natural cacti are sparse compared with forest trees.
+The opening goal is six homes and a station. Bots reserve enough to close both directions and purchase a train, seek finite Food from gray villages, and build reciprocal material circuits with teammates so Gold can circulate between allied owners. They finish useful partial connections and reuse directed approaches through valid branch attachments. Completed circuits can support additional trains as the city grows; supplier stock, departure fares and ordinary railway checks still apply.
+
+After Food service begins, cities grow through three-house milestones toward level five, pausing between expansions to recruit. The founder gathers for the current investment while the military planner respects its reserve. A captured-city award restores economic planning around the newly assigned city; the founder clears stale tasks and walks there from its existing position.
+
+Planning stays bounded. Local navigation yields between small searches, and large matches schedule at most eight founder updates per frame. Browser railway validation uses one pending worker request while other bots can continue economic decisions. Combat strategy visits at most eight owners every half-second, shares a cached plan per team, and caches firing-lane checks. Desert rivals have the same passive production as forest rivals; small authored groves and persistent ore provide physical gathering opportunities without artificial wallet grants.
 
 ## Reproducible checks
 
 Run:
 
 ```sh
+node scripts/simulate-bot-match.mjs --seconds=900
+node scripts/simulate-bot-match.mjs --seconds=900 --no-combat
 node scripts/simulate-economy.mjs
 node scripts/simulate-economy.mjs --json
 node scripts/simulate-economy.mjs --long
 ```
+
+The match harness runs the real default geography, starting wallets, founder movement, mining, construction, directed trains and combat without a renderer or server. It writes JSON results with team development, deliveries, purchases, combat and bot states; progress goes to stderr. `--no-combat` isolates economic growth and trade; `--seed=another-match` checks another deterministic starting layout. Use these runs to investigate stalls and compare changes; they do not establish balance or equal outcomes across starting positions.
 
 The benchmark compares a food loop, a resource loop, and a mixed three-city loop at near and distant spacing. It runs the real railway planner, directed graph, purchased train simulation and population production without opening a renderer. Towns start already formed with six homes, 40 Resources, 12 Food and 50 Gold; it does not model the time or resources spent constructing those opening homes. A mixed circuit includes a rival-funded connection to the farm. Only the two tracks funded by the human account appear in its railway expenditure. Cosmetic NPC movement is deliberately absent, demonstrating that pathfinding does not affect earnings.
 

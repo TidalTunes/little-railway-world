@@ -41,7 +41,9 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
     });return cities;
   }
   const getPlacements=()=>settlement.getMilitaryCollisionPlacements();
-  const simulation=createMilitarySimulation(world,{getCities,getPlacements,getAccount:id=>accounts.get(id),botOwners:session.bots.map(entry=>entry.game.ownerId)});
+  const simulation=createMilitarySimulation(world,{getCities,getPlacements,getAccount:id=>accounts.get(id),botOwners:session.bots.map(entry=>entry.game.ownerId),
+    getBotStrategy:id=>settlement.economicBots?.strategy?.(id),
+    onBotRecruit:(id,kind)=>settlement.economicBots?.recordRecruitment?.(id,kind)});
   const art=createMilitaryWorldArt(parent,mapParent,world,{capacity:MILITARY_RULES.maxUnits});
   const hud=createMilitaryHud({parent:canvas.parentElement,team,onBuy:buy,training});
   const audio=createMilitaryAudio({canvas,world,controlsParent:hud.root});

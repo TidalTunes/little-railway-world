@@ -31,7 +31,7 @@ export function getMilitarySpawnZone(city){
 
 /** A deterministic fixed-step combat model. Wallets, city positions, world
  * terrain and collision bodies remain owned by their existing game systems. */
-export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=()=>[],getAccount=()=>null,surfaceAt=(x,z)=>worldSurface(world,x,z),seed=world.seed??'military',botOwners=[]}={}){
+export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=()=>[],getAccount=()=>null,surfaceAt=(x,z)=>worldSurface(world,x,z),seed=world.seed??'military',botOwners=[],getBotStrategy=()=>null,onBotRecruit=()=>{}}={}){
   const distance=(a,b)=>surfaceDistance(world,a,b),delta=(a,b)=>surfaceDisplacement(world,a,b),offset=(p,dx,dz)=>surfaceOffset(world,p.x,p.z,dx,dz);
   const frameScratch=new Matrix4(),pointScratch=new Vector3(),originScratch=new Vector3(),shotOrigin=new Vector3(),shotDirection=new Vector3();
   let shotPlacements=null,shotBodies=createMilitarySpatial(world);
@@ -104,7 +104,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   let elapsed=0,accumulator=0,membershipRevision=0,nextId=1,nextProjectileId=1,disposed=false,spatial=createMilitarySpatial(world),zones=[],refreshAt=-1,routeBudget=0;
   const humanControllers=new Set(),pendingShots=[];
   const projectileLoad=()=>projectiles.length+pendingShots.length;
-  const bots=new Map(),directInputs=new Map(),captures=new Map(),training=world.gameplay?.training,trainingFixtures=new Map(),trainingRespawns=new Map(),trainingPlayerRespawns=new Map();let botCursor=0,captureAt=0,respawnAt=0;
+  const bots=new Map(),directInputs=new Map(),captures=new Map(),training=world.gameplay?.training,trainingFixtures=new Map(),trainingRespawns=new Map(),trainingPlayerRespawns=new Map();let botCursor=0,botDecisionAt=0,captureAt=0,respawnAt=0;const teamPlans=new Map();
   for(const fixture of training?.units??[])if(fixture?.id&&fixture.ownerId&&unitRules[fixture.kind]&&finitePoint(fixture)&&!trainingFixtures.has(fixture.id))trainingFixtures.set(fixture.id,{...fixture});
   const stats={shots:0,hits:0,kills:0,spawned:0,damage:0,shieldedDamage:0,targetChecks:0,steps:0,droppedTime:0};
   function event(value){if(events.length<4096)events.push({...value,time:elapsed});}
@@ -392,8 +392,8 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     let accepted=0;selected.forEach((unit,index)=>{
       let destination=null;if(order.type==='move'){destination=navigation.nearest(offset(order,(index%columns-(Math.min(columns,selected.length)-1)/2)*spacing,(Math.floor(index/columns)-(Math.ceil(selected.length/columns)-1)/2)*spacing),unit.radius,unit.kind==='helicopter',6,unit.kind==='tank');if(!destination)return;}
       accepted++;if(order.type==='attack'&&unit.order?.type==='attack'&&unit.order.targetId===enemy.id)return;
-      if(order.type==='move'&&unit.order?.type==='move'&&distance(unit.order,destination)<.2)return;
-      unit.order=order.type==='move'?{type:'move',...destination}:order.type==='attack'?{type:'attack',targetId:enemy.id}:null;
+      if(order.type==='move'&&unit.order?.type==='move'&&distance(unit.order,destination)<.2&&!!unit.order.engage===!!order.engage)return;
+      unit.order=order.type==='move'?{type:'move',...destination,...(order.engage?{engage:true}:{})}:order.type==='attack'?{type:'attack',targetId:enemy.id}:null;
       unit.path=[];unit.pathIndex=0;unit.goal=null;unit.targetId=enemy?.id??null;unit.nextRouteAt=elapsed;unit.nextTargetAt=elapsed;unit.routeFailures=0;unit.shotPlan=null;unit.standOffTargetId=null;
     });return accepted?{ok:true,count:accepted}:{ok:false,code:'blocked-target'};
   }
@@ -634,35 +634,110 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const aligned=Math.abs(militaryAngle(solution.yaw-unit.aimYaw))<=weapon.tolerance&&Math.abs(solution.elevation-unit.elevation)<=weapon.tolerance;
     if(solution.valid&&aligned&&elapsed>=unit.nextShotAt)shoot(unit,target,solution);
   }
-  function driveTpsBot(ownerId,bot){
-    let unit=controlledUnit(ownerId);
-    if(!unit||unit.founder){const available=units.find(u=>!u.founder&&u.hp>0&&allied(u.ownerId,ownerId)&&!match.controller(u.id));
-      if(available){possess(ownerId,available.id);unit=available;}else{if(unit?.founder){unit.botDriver=false;unit.botDriveGoal=null;}else{const player=match.player(ownerId);player.respawnAt??=elapsed+5;}return;}}
-    unit.botDriver=true;controlBonus(unit,false);if(elapsed<(bot.nextDriveOrder??0))return;bot.nextDriveOrder=elapsed+4;
-    const target=(getCities()??[]).filter(c=>match.player(c.ownerId)&&!c.outpost&&!c.neutral&&!c.village&&(c.houseCount??3)>=3&&!allied(c.ownerId,ownerId)).reduce((best,city)=>!best||distance(unit,city)<distance(unit,best)?city:best,null);
-    unit.botDriveGoal=target?{x:target.x,z:target.z}:null;
+  function botHasFiringLane(unit,target){
+    if(!target)return false;if(unit.kind==='artillery')return true;
+    const cached=unit.botFiringLane;
+    if(cached?.targetId===target.id&&elapsed<cached.until)return cached.clear;
+    // Do not park outside a forest/city and fire endlessly into the first
+    // building. One cached obstruction query lets attack-move keep advancing
+    // through cover until the weapon has a real firing lane.
+    const to=localPoint(unit,target,target.y+unitRules[target.kind].height*.55),from={x:0,y:MILITARY_WEAPONS[unit.kind].muzzle[1],z:0};
+    const x=to.x-from.x,y=to.y-from.y,z=to.z-from.z,length=Math.hypot(x,y,z),clear=shotObstruction(unit,from,{x:x/length,y:y/length,z:z/length},length)>=length-target.radius-.1;
+    unit.botFiringLane={targetId:target.id,until:elapsed+.7+unit.phase*.3,clear};return clear;
   }
-  function updateBots(){if(training)return;const owners=typeof botOwners==='function'?botOwners():botOwners;
-    const roster=owners??[],armies=new Map();for(const unit of units){if(unit.founder)continue;let army=armies.get(unit.ownerId);if(!army)armies.set(unit.ownerId,army=[]);if(!match.controller(unit.id))army.push(unit);}
-    for(let b=0;b<Math.min(8,roster.length);b++){const ownerId=roster[botCursor++%roster.length];let bot=bots.get(ownerId);if(!bot){bot={nextBuy:.45+random()*.35,nextOrder:MILITARY_RULES.botAttackDelay+random()*9,sequence:0,spent:0};bots.set(ownerId,bot);}
-      if(match.player(ownerId)?.role==='tps'){driveTpsBot(ownerId,bot);continue;}
-      const army=armies.get(ownerId)??[],level=recruitmentLevel(ownerId);
-      if(level>=2&&elapsed>=bot.nextBuy&&army.length<10){
-        bot.nextBuy=elapsed+1.5+random()*.5;
-        const vehicles=['tank','artillery','helicopter'],choice=seedHash(ownerId)%3,mix=[vehicles[choice],'soldier',vehicles[(choice+1)%3],'soldier','soldier',vehicles[(choice+2)%3],'soldier','soldier'].filter(kind=>unitRules[kind].cityLevel<=level),kind=mix[bot.sequence%mix.length];
-        const account=getAccount(ownerId),balance=account?accountBalance(account):{resources:0,food:0},spec=unitRules[kind];
-        // Preserve construction reserves, but allow the next unlocked vehicle
-        // to be saved for: a lifetime spending cap would stall mature cities.
-        const reserve=balance.resources<spec.resources+8||balance.food<spec.food+2,result=reserve?{ok:false}:buy(ownerId,kind);
-        if(result.ok){bot.sequence++;bot.spent+=result.cost.resources;}else bot.nextBuy=elapsed+5;
+  const combatStrength=unit=>unit.kind==='soldier'?1:unit.kind==='artillery'?4:6;
+  function botTeamPlan(ownerId){
+    const id=teamId(ownerId),previous=teamPlans.get(id);
+    if(previous&&elapsed<previous.refreshAt)return previous;
+    const cities=(getCities()??[]).filter(c=>c.ownerId&&!c.outpost&&!c.neutral&&!c.village&&(c.houseCount??3)>=3),own=cities.filter(c=>allied(c.ownerId,ownerId));
+    const teamArmy=units.filter(u=>!u.founder&&u.hp>0&&allied(u.ownerId,ownerId)),origin=own[0]??teamArmy[0];
+    let threatened=null,threatScore=0;
+    for(const city of own){
+      const radius=getMilitarySpawnZone(city).outerRadius+18;
+      const enemies=spatial.query(city,radius).filter(u=>!u.founder&&u.hp>0&&!allied(u.ownerId,ownerId)&&distance(u,city)<radius);
+      const danger=enemies.reduce((sum,u)=>sum+combatStrength(u),0);
+      if(danger>threatScore){threatScore=danger;threatened=city;}
+    }
+    const candidates=cities.filter(c=>!allied(c.ownerId,ownerId)&&(match.player(c.ownerId)||getAccount(c.ownerId)));
+    let target=previous?.targetId?candidates.find(c=>c.id===previous.targetId):null;
+    // One shared front keeps allies together. A settled objective is retained
+    // while reinforcements arrive, instead of each owner chasing a new city.
+    if(!target||elapsed>=(previous?.commitUntil??0)){
+      let score=Infinity;target=null;
+      for(const city of candidates){
+        const defenders=spatial.query(city,32).filter(u=>!u.founder&&u.hp>0&&allied(u.ownerId,city.ownerId)&&distance(u,city)<32).reduce((sum,u)=>sum+combatStrength(u),0);
+        const value=(origin?distance(origin,city):0)+defenders*3-(city.houseCount??6)*.8;
+        if(value<score){score=value;target=city;}
       }
-      if(elapsed<bot.nextOrder||!army.length)continue;bot.nextOrder=elapsed+8+random()*4;
-      if(match.players.length){const origin=zones.find(z=>z.ownerId===ownerId)??army[0],target=(getCities()??[]).filter(c=>match.player(c.ownerId)&&!c.outpost&&!c.neutral&&!c.village&&(c.houseCount??3)>=3&&!allied(c.ownerId,ownerId)).reduce((best,city)=>!best||distance(origin,city)<distance(origin,best)?city:best,null);
-        if(target){command(ownerId,army.map(u=>u.id),{type:'move',x:target.x,z:target.z});continue;}}
-      const own=zones.find(z=>z.ownerId===ownerId),enemyUnits=units.filter(u=>!u.founder&&!allied(u.ownerId,ownerId)&&u.hp>0),enemy=enemyUnits.sort((a,b)=>distance(own??army[0],a)-distance(own??army[0],b))[0];
-      if(enemy)command(ownerId,army.map(u=>u.id),{type:'attack',targetId:enemy.id});
-      else{const target=zones.filter(z=>!allied(z.ownerId,ownerId)&&getAccount(z.ownerId)).sort((a,b)=>distance(own??army[0],a)-distance(own??army[0],b))[0];if(target){const d=delta(target,own??army[0]),angle=Math.atan2(d.z,d.x);command(ownerId,army.map(u=>u.id),{type:'move',...offset(target,Math.cos(angle)*(target.outerRadius+2),Math.sin(angle)*(target.outerRadius+2))});}}
-    }}
+    }
+    const ready=teamArmy.length>=3||teamArmy.some(u=>u.kind!=='soldier')||elapsed>90&&teamArmy.length>0;
+    const plan={targetId:target?.id??null,target,defendId:threatened?.id??null,defend:threatened,threat:threatScore,ready,
+      refreshAt:elapsed+1,commitUntil:target&&target.id===previous?.targetId&&elapsed<previous.commitUntil?previous.commitUntil:elapsed+35};
+    teamPlans.set(id,plan);return plan;
+  }
+  function botDestination(unit,plan){
+    const city=plan.defend??plan.target;if(!city)return null;
+    const origin=zones.find(z=>z.ownerId===unit.ownerId)??unit,d=delta(city,origin),length=Math.max(.001,Math.hypot(d.x,d.z)),side=(seedHash(unit.id)%101/100-.5);
+    // Infantry and aircraft enter the capture zone; guns form a supporting
+    // line behind them. Stable per-unit slots avoid rebuilding every route
+    // when another soldier joins or dies.
+    const range=plan.defend?Math.max(2,(city.radius??4)*.8):unit.kind==='artillery'?26:unit.kind==='tank'?4:Math.max(1,(city.radius??4)*.55);
+    const spread=unit.kind==='soldier'?Math.min(4,city.radius??4):unit.kind==='artillery'?12:7;
+    return offset(city,d.x/length*range+d.z/length*side*spread,d.z/length*range-d.x/length*side*spread);
+  }
+  function driveTpsBot(ownerId,bot,plan){
+    let unit=controlledUnit(ownerId);
+    if(!unit||unit.founder){const available=units.filter(u=>!u.founder&&u.hp>0&&allied(u.ownerId,ownerId)&&!match.controller(u.id)).sort((a,b)=>distance(a,plan.defend??plan.target??a)-distance(b,plan.defend??plan.target??b))[0];
+      if(available){possess(ownerId,available.id);unit=available;}else{if(unit?.founder){unit.botDriver=false;unit.botDriveGoal=null;}else{const player=match.player(ownerId);player.respawnAt??=elapsed+5;}return;}}
+    unit.botDriver=true;controlBonus(unit,false);if(elapsed<(bot.nextDriveOrder??0))return;bot.nextDriveOrder=elapsed+3;
+    unit.botDriveGoal=botDestination(unit,plan);bot.state=plan.defend?'defending':'attacking';bot.targetCityId=(plan.defend??plan.target)?.id??null;
+  }
+  function recruitBot(ownerId,bot,army,level,plan){
+    if(level<2||elapsed<bot.nextBuy)return;bot.nextBuy=elapsed+2;
+    const strategy=getBotStrategy(ownerId)??{},maximum=strategy.maxArmy??Math.min(32,level*6);
+    if(army.length>=maximum||strategy.allowRecruitment===false)return;
+    const account=getAccount(ownerId),balance=account?accountBalance(account):{resources:0,food:0};
+    let resources=Math.max(8,strategy.resourceReserve??(level>=4?48:8)),food=Math.max(0,strategy.foodReserve??2);
+    const counts=Object.fromEntries(kinds.map(kind=>[kind,army.filter(u=>u.kind===kind).length])),emergency=!!plan.defend&&counts.soldier<2;
+    // Rebuild a lost screen immediately under attack. Keep the house floor,
+    // or an explicitly lower food floor already earmarked by a muster.
+    if(emergency){resources=8;food=Math.min(food,2);}
+    let kind='soldier';
+    if(!emergency&&(counts.soldier>=2||bot.sequence>=3)){
+      const unlocked=level>=5?['tank','helicopter','artillery']:level>=4?['tank','helicopter']:level>=3?['helicopter']:[];
+      const shift=unlocked.length?seedHash(ownerId)%unlocked.length:0,preferred=[...unlocked.slice(shift),...unlocked.slice(0,shift)];
+      const vehicle=preferred.reduce((best,k)=>!best||counts[k]<counts[best]?k:best,null);
+      if(vehicle&&counts[vehicle]<Math.max(1,Math.floor(counts.soldier/4)))kind=vehicle;
+    }
+    // Save toward armor once there is a useful infantry screen. A failed
+    // expensive purchase must not deadlock a new city's first defenders.
+    bot.nextKind=kind;const spec=unitRules[kind];if(balance.resources<spec.resources+resources||balance.food<spec.food+food)return;
+    const result=buy(ownerId,kind);if(result.ok){bot.sequence++;bot.spent+=result.cost.resources;army.push(result.unit);onBotRecruit(ownerId,kind);}
+  }
+  function updateBots(){
+    if(training||elapsed<botDecisionAt)return;botDecisionAt=elapsed+.5;
+    const roster=(typeof botOwners==='function'?botOwners():botOwners)??[],armies=new Map();
+    for(const unit of units){if(unit.founder||unit.hp<=0)continue;let army=armies.get(unit.ownerId);if(!army)armies.set(unit.ownerId,army=[]);army.push(unit);}
+    for(let b=0;b<Math.min(8,roster.length);b++){
+      const ownerId=roster[botCursor++%roster.length];let bot=bots.get(ownerId);
+      if(!bot){bot={nextBuy:.45+random()*.35,nextOrder:MILITARY_RULES.botAttackDelay,sequence:0,spent:0,state:'gathering',targetCityId:null};bots.set(ownerId,bot);}
+      const plan=botTeamPlan(ownerId);
+      if(match.player(ownerId)?.role==='tps'){driveTpsBot(ownerId,bot,plan);continue;}
+      const army=armies.get(ownerId)??[],level=recruitmentLevel(ownerId);recruitBot(ownerId,bot,army,level,plan);
+      if(!army.length||!plan.defend&&elapsed<bot.nextOrder)continue;
+      if(!plan.defend&&!plan.ready){bot.state='gathering';continue;}
+      const selected=(plan.defend??plan.target)?.id??null,changed=bot.targetCityId!==selected||bot.state!==(plan.defend?'defending':'attacking');
+      if(!changed&&elapsed<(bot.commandAt??0))continue;bot.commandAt=elapsed+3;bot.nextOrder=elapsed+3;
+      bot.targetCityId=selected;bot.state=plan.defend?'defending':plan.target?'attacking':'guarding';
+      for(const unit of army){if(match.controller(unit.id))continue;const goal=botDestination(unit,plan);if(goal)command(ownerId,[unit.id],{type:'move',engage:true,...goal});}
+      // Standalone simulation fixtures may not have populated cities, but
+      // their armies still react to hostile units rather than idling forever.
+      if(!selected){
+        const enemy=units.find(u=>!u.founder&&u.hp>0&&!allied(u.ownerId,ownerId));
+        command(ownerId,army.map(u=>u.id),enemy?{type:'attack',targetId:enemy.id}:{type:'stop'});
+      }
+    }
+  }
   function updateCaptures(){
     if(training||!match.players.length||elapsed<captureAt)return;captureAt=elapsed+.25;
     const cities=getCities()??[],live=new Set();
@@ -712,7 +787,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   }
   function tick(dt){elapsed+=dt;launchPendingShots();stats.steps++;if(elapsed>=refreshAt)refresh();routeBudget=1;grid();refreshCrushBodies();updateBots();impacts();
     for(const unit of units){if(unit.hp<=0)continue;unit.sprinting=false;unit.shielded=shielded(unit);unit.moving=false;unit.turnVelocity=0;unit.turnSpent=0;unit.flightFloorAhead=null;unit.flightCeilingAhead=null;const oldX=unit.x,oldZ=unit.z,oldHeading=unit.heading,controller=match.controller(unit.id),input=controller?(directInputs.get(controller)??{forward:0,right:0,aimYaw:unit.heading,aimPitch:unit.elevation,fire:false}):null;let target=lookup.get(unit.targetId);
-      if(controller){if(input.at!==undefined&&elapsed-input.at>.3){input.forward=0;input.right=0;input.vertical=0;input.fire=false;unit.triggerQueuedUntil=0;}if(unit.botDriver){if(unit.botDriveGoal)unit.moving=move(unit,unit.botDriveGoal,dt);if(elapsed>=unit.nextTargetAt){unit.targetId=nearestEnemy(unit)?.id??null;unit.nextTargetAt=elapsed+.25+unit.phase*.12;}unit._fireTarget=lookup.get(unit.targetId);}else if(elapsed<(unit.externalUntil??0))unit.moving=unit.speed>.01;else manualMove(unit,input,dt);}else if(unit.founder||training&&!training.battle){unit.targetId=null;unit._fireTarget=null;unit.order=null;unit.path=[];unit.goal=null;}else{
+      if(controller){if(input.at!==undefined&&elapsed-input.at>.3){input.forward=0;input.right=0;input.vertical=0;input.fire=false;unit.triggerQueuedUntil=0;}if(unit.botDriver){if(elapsed>=unit.nextTargetAt){unit.targetId=nearestEnemy(unit)?.id??null;unit.nextTargetAt=elapsed+.25+unit.phase*.12;}const enemy=lookup.get(unit.targetId);unit._fireTarget=enemy?.hp>0&&inRange(unit,enemy)?enemy:null;if(unit.botDriveGoal&&!botHasFiringLane(unit,unit._fireTarget))unit.moving=move(unit,unit.botDriveGoal,dt);}else if(elapsed<(unit.externalUntil??0))unit.moving=unit.speed>.01;else manualMove(unit,input,dt);}else if(unit.founder||training&&!training.battle){unit.targetId=null;unit._fireTarget=null;unit.order=null;unit.path=[];unit.goal=null;}else{
       if(unit.order?.type==='attack'){target=lookup.get(unit.order.targetId);if(!target||target.hp<=0){unit.order=null;target=null;}}
       else{if(target&&(target.hp<=0||!inRange(unit,target)))target=null;if(elapsed>=unit.nextTargetAt){target=nearestEnemy(unit);unit.nextTargetAt=elapsed+.25+unit.phase*.12;}}
       unit.targetId=target?.id??null;
@@ -730,7 +805,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
         const holdRange=Math.min(40,unitRules[unit.kind].range*.6);
         if(!fireTarget||distance(unit,fireTarget)>holdRange)unit.moving=move(unit,unit.trainingGoal,dt);
       }
-      else if(unit.order?.type==='move')unit.moving=move(unit,unit.order,dt);
+      else if(unit.order?.type==='move'&&(!unit.order.engage||!botHasFiringLane(unit,fireTarget)))unit.moving=move(unit,unit.order,dt);
       else if(unit.order?.type==='attack'&&target&&(!inRange(unit,target)||unit.standOffTargetId===target.id)){
         const spec=unitRules[unit.kind],d=distance(unit,target),stand=Math.max(spec.minRange??0,spec.range*.7);
         // Directly above/below a target there is no horizontal separation
@@ -765,7 +840,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   }
   refresh();for(const player of match.players)spawnPlayer(player.id);for(const fixture of trainingFixtures.values())if(!spawnTrainingFixture(fixture))trainingRespawns.set(fixture.id,elapsed+.25);
   return{units,buy,recruitmentLevel,command,match,aimPreview,spawnPlayer,syncPlayerAvatar,possess,release,controlledUnit,setHumanControl,activateAbility,abilityState,setDirectControl,control:setDirectControl,setRole:(playerId,role)=>match.setRole(playerId,role),inviteCity,acceptCity,declineCity:(playerId,id)=>match.declineCity(playerId,id),allied,
-    get captures(){return [...captures.values()];},update(dt){if(disposed||!Number.isFinite(dt)||dt<=0)return;const accepted=Math.min(dt,.5);stats.droppedTime+=dt-accepted;accumulator+=accepted;while(accumulator+1e-9>=MILITARY_RULES.step){accumulator-=MILITARY_RULES.step;tick(MILITARY_RULES.step);}},
+    get botStates(){return [...bots].map(([ownerId,bot])=>({ownerId,state:bot.state,targetCityId:bot.targetCityId,recruits:bot.sequence,spent:bot.spent,nextKind:bot.nextKind??'soldier'}));},get captures(){return [...captures.values()];},update(dt){if(disposed||!Number.isFinite(dt)||dt<=0)return;const accepted=Math.min(dt,.5);stats.droppedTime+=dt-accepted;accumulator+=accepted;while(accumulator+1e-9>=MILITARY_RULES.step){accumulator-=MILITARY_RULES.step;tick(MILITARY_RULES.step);}},
     drainEvents(){return events.splice(0);},get membershipRevision(){return membershipRevision;},get elapsed(){return elapsed;},get spawnZones(){return zones;},get stats(){return{...stats,units:units.length,projectiles:projectileLoad(),pendingProjectiles:pendingShots.length,events:events.length,navigation:navigation.stats};},
-    dispose(){if(disposed)return;disposed=true;units.length=0;lookup.clear();events.length=0;projectiles.length=0;pendingShots.length=0;humanControllers.clear();bots.clear();directInputs.clear();captures.clear();trainingFixtures.clear();trainingRespawns.clear();trainingPlayerRespawns.clear();shotBodies.clear();shotPlacements=null;flightBodies.clear();flightPlacements=null;crushBodies.clear();crushedScenery.clear();crushPlacements=null;match.dispose();navigation.dispose();}};
+    dispose(){if(disposed)return;disposed=true;units.length=0;lookup.clear();events.length=0;projectiles.length=0;pendingShots.length=0;humanControllers.clear();bots.clear();teamPlans.clear();directInputs.clear();captures.clear();trainingFixtures.clear();trainingRespawns.clear();trainingPlayerRespawns.clear();shotBodies.clear();shotPlacements=null;flightBodies.clear();flightPlacements=null;crushBodies.clear();crushedScenery.clear();crushPlacements=null;match.dispose();navigation.dispose();}};
 }

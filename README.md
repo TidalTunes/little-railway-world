@@ -54,7 +54,9 @@ Recruit infantry, tanks, artillery and helicopters with **1–4** or the illustr
 | Tank | 4 | 60 Resources + 10 Food |
 | Artillery | 5 | 80 Resources + 15 Food |
 
-Units appear at a random clear point between an eligible city's boundary and its outer spawn circle. Your units take half damage inside that spawn zone, indicated by shields. In overview, click or drag a box to select your units, hold **Shift** to add to the selection, and **right-click** ground to move or an enemy to attack. Units also fire automatically within range. Middle-button dragging controls the strategy camera; WASD still pans. Weapons damage military units; unit presence captures cities. Rival armies follow the same unlocks and costs, retain resources for their economy, and begin offensive orders after 45 seconds.
+Units appear at a random clear point between an eligible city's boundary and its outer spawn circle. Your units take half damage inside that spawn zone, indicated by shields. In overview, click or drag a box to select your units, hold **Shift** to add to the selection, and **right-click** ground to move or an enemy to attack. Units also fire automatically within range. Middle-button dragging controls the strategy camera; WASD still pans. Weapons damage military units; unit presence captures cities.
+
+Rivals earn their economy through physical chopping and mining, population production and paid trains, with the same starting wallets and costs as the player. They seek Food service, close reciprocal allied material loops, reuse valid railway branches, and alternate city growth with recruitment reserves. Allied armies share an offensive objective, react to threatened cities, and replace losses without a lifetime spending cap. Field bots possess existing allied units; a founder awarded a captured city replans around it and walks there. Local searches, railway worker requests and combat decisions run within bounded update budgets. These policies remain tunable; see [ECONOMY.md](ECONOMY.md#rival-settlers).
 
 Infantry have **2 health**, helicopters **12**, artillery **12**, and tanks **28**. Infantry are fragile skirmishers; aircraft rely on mobility and altitude rather than heavy armor. Friendly health bars are green and enemy bars are red, including allied players. Damaged units show overhead health bars except the one you control, whose health remains in the HUD. Moving tanks fell trees and defeat enemy infantry beneath their hulls; allies, buildings and other vehicles still block movement. Crushed trees give no resources and use the normal regrowth system outside the test range.
 
@@ -71,11 +73,15 @@ npm ci
 npm run dev
 node --test --test-concurrency=2 tests/*.test.js
 npm run build
+node scripts/simulate-bot-match.mjs --seconds=900
+node scripts/simulate-bot-match.mjs --seconds=900 --no-combat
 ```
+
+The match harness runs the actual island and normal opening wallets without a browser, renderer or server. It reports team growth, trade, recruitment and combat as JSON; `--no-combat` isolates economic decisions. Use it to diagnose bot stalls and compare strategies without keeping a rendered game open.
 
 Tests cover asset footprints, dozens of generated layouts, exact track tangents and turning radii, shared city approaches, biome coverage and shoreline clearance, oblique bridges, excavated mountain geometry, portal backing, and train movement through shared tracks and crossings. Camera tests cover fixed zoom boundaries independent of loading, smooth zoom and keyboard motion across frame rates, train selection and follow, resets, occlusion, and rejection of drag and multi-touch gestures as taps. Pointer tests verify a stationary ground pivot across zoom boundaries, high latitudes, the date line, and train-follow gestures. Terrain tests cover broad ecological transitions, shared map/detail colors, coastal blending, and continuity at the date line and poles. The production site makes no external asset or service requests.
 
-Combat checks cover exact and atomic recruitment costs, real-island spawn clearances, water and building avoidance, formation separation, shielding, splash damage, bot budgets, and deterministic outcomes across frame rates.
+Combat checks cover exact and atomic recruitment costs, real-island spawn clearances, water and building avoidance, formation separation, shielding, splash damage, economic reserves, coordinated bot orders, and deterministic outcomes across frame rates. Founder regressions cover ore cooldowns, reserve recovery, dense forest openings and captured-city reassignment.
 
 Ownership and map tests check player colors, stable train identity, all ten city glyph levels, and that decorative scenery cannot add detail to the far map.
 

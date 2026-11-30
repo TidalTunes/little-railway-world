@@ -1,5 +1,6 @@
 import {LOOP_ECONOMY_RULES,loopTrainCost} from './loop-economy-rules.js';
 import {surfaceDistance,surfaceDisplacement,surfaceOffset} from './world-surface.js';
+import {loopBotJunctionOptions} from './loop-bot-junctions.js';
 
 const DETOURS=[28,-28,44,-44,64,-64];
 const TURNAROUNDS=[28,-28,44,-44].flatMap(offset=>[-.8,.8].flatMap(bias=>[1,-1,2].map(second=>({offset,bias,second}))));
@@ -23,108 +24,250 @@ export function loopBotRouteOptions(from,to,ownerId,attempt=0,baseline={},world=
   })};
 }
 
-/** Rivals use the same build, rail and train commands as the player. Their
- * only plan is to reach a station, close a useful loop, then grow the town. */
+/** Economic plans protect the next useful investment, not a permanent stockpile.
+ * Founders perform the gathering/building themselves; rails and trains use the
+ * same paid authority as the player. One bounded route probe is shared at a time. */
 export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=()=>{},planRoute}={}){
+  const militaryEnabled=world.gameplay?.military?.enabled===true;
   const match=!!world.gameplay?.match,distance=(a,b)=>surfaceDistance(world,a,b),entries=(Array.isArray(bots)?bots:bots?.entries??[]).map((entry,index)=>({
     bot:entry.bot??entry,game:entry.game??entry.bot?.game??entry.game,config:entry.config??entry.bot?.config??{},due:index,
     state:'growing-station',targetHouses:6,routes:0,trains:0,partnerId:null,failures:new Map(),probes:new Map(),
+    resourceReserve:28,foodReserve:2,hasFoodRoute:false,hasAlliedRoute:false,growthTarget:null,growthPauseUntil:0,growthPhase:'bootstrap',recruits:0,musterGoal:1,level:0,gatherReserve:0,
   }));
-  // Route shaping is discretionary strategy work. Large rosters share one
-  // planning slot every 150 ms; movement and the economy keep their own clocks.
+  const byOwner=new Map(entries.map(entry=>[entry.game.ownerId,entry]));
+  const roster=new Map((world.gameplay?.match?.players??[]).map(player=>[player.id,player]));
+  const foodCities=new Set((world.gameplay?.farmVillages?.cities??[]).map(city=>city.id));
+  const allied=(a,b)=>a===b||session.areAllied?.(a,b)||!!match&&roster.get(a)?.teamId!=null&&roster.get(a)?.teamId===roster.get(b)?.teamId;
   const decisionInterval=match&&entries.length>24?.15:0;
-  let elapsed=0,cursor=0,pending=null,disposed=false,nextDecision=0;
+  let elapsed=0,cursor=0,pending=null,disposed=false,nextDecision=0,networkSnapshot=null,networkRevision=null,settlementRevision=null,outgoingSignatures=new Map(),incomingSignatures=new Map(),directedNeighbors=new Map();
+  function network(){
+    const revision=railways.revision,spatial=session.spatialRevision??session.revision;
+    if(!networkSnapshot||revision===undefined||revision!==networkRevision||spatial!==settlementRevision){
+      networkSnapshot=railways.snapshot();networkRevision=railways.revision;settlementRevision=spatial;
+      const outgoing=new Map(),incoming=new Map();directedNeighbors=new Map();
+      for(const link of networkSnapshot.connections??[]){
+        const id=link.lineId??link.id??`${link.from}>${link.to}`;
+        if(!outgoing.has(link.from))outgoing.set(link.from,[]);if(!incoming.has(link.to))incoming.set(link.to,[]);
+        outgoing.get(link.from).push(`${link.to}:${id}`);incoming.get(link.to).push(`${link.from}:${id}`);
+        if(!directedNeighbors.has(link.from))directedNeighbors.set(link.from,new Set());directedNeighbors.get(link.from).add(link.to);
+      }
+      directedNeighbors=new Map([...directedNeighbors].map(([id,neighbors])=>[id,[...neighbors].sort()]));
+      outgoingSignatures=new Map([...outgoing].map(([id,links])=>[id,links.sort().join('|')]));
+      incomingSignatures=new Map([...incoming].map(([id,links])=>[id,links.sort().join('|')]));
+    }
+    return networkSnapshot;
+  }
+  const approachSignature=(from,to)=>`${outgoingSignatures.get(from)??''}~${incomingSignatures.get(to)??''}`;
+  const junctionKey=option=>['from','to'].map(end=>{const a=option.attachments?.[end];return a?`${a.lineId}:${a.distance}:${a.direction}`:'station';}).join('>');
+  function refreshJunctions(entry,snapshot,cities){
+    for(const [key,probe]of entry.probes){
+      const signature=approachSignature(probe.from,probe.to);if(signature===probe.signature)continue;probe.signature=signature;
+      const from=cities.get(probe.from),to=cities.get(probe.to);if(!from||!to)continue;
+      let added=false;
+      for(const option of loopBotJunctionOptions(snapshot,from,to,entry.game.ownerId,world)){
+        const id=junctionKey(option);if(probe.seenJunctions.has(id))continue;
+        if(probe.priority.length>=24)break;
+        probe.seenJunctions.add(id);probe.priority.push(option);added=true;
+      }
+      // A new local approach can solve a previously impossible pair. Try it
+      // next without restarting any of the original detour candidates.
+      if(added){entry.failures.delete(key);probe.yieldUntil=0;}
+    }
+  }
   const stats={decisions:0,previews:0,validations:0,routes:0,trains:0};
   const canCommand=entry=>(session.playerRole?.(entry.game.ownerId)??'hybrid')==='hybrid';
-  const availableResources=entry=>economy.resourcesAt?.(entry.game.ownerId)?.resources??entry.game.resourcesAt?.()?.resources??entry.game.logs??0;
+  const wallet=entry=>economy.resourcesAt?.(entry.game.ownerId)??entry.game.resourcesAt?.()??{resources:entry.game.logs??0,gold:entry.game.gold??0};
+  const availableResources=entry=>wallet(entry).resources??entry.game.logs??0;
   const reserveFor=(cost,closing)=>loopTrainCost(2)+(closing?0:cost);
-  for(const [index,entry]of entries.entries()){if(match)entry.due=index/Math.max(1,entries.length)*3;entry.bot.setPolicy({targetHouses:6,logReserve:0});}
-  function fail(entry,key,code){entry.failures.set(key,{code,retryAt:elapsed+30});entry.state=code==='not-enough-resources'?'saving':'finding-loop';}
+  function work(entry,{targetHouses=entry.targetHouses,reserve=8,food,freeze=false}={}){
+    if(!entry.hasFoodRoute&&targetHouses>6)targetHouses=Math.min(targetHouses,Math.max(6,entry.game.houses.length));
+    if(entry.growthTarget!==null&&targetHouses>6)targetHouses=Math.min(targetHouses,entry.growthTarget);
+    targetHouses=Math.max(1,Math.min(64,targetHouses));
+    entry.targetHouses=targetHouses;entry.resourceReserve=reserve;entry.foodReserve=entry.growthPhase==='muster'?0:(food??(entry.game.houses.length<targetHouses?2:0));
+    entry.gatherReserve=reserve+(militaryEnabled&&entry.growthPhase==='muster'?(entry.level>=5?80:entry.level>=3?60:15):0);
+    entry.bot.setPolicy({targetHouses:freeze?Math.max(1,Math.min(64,entry.game.houses.length)):targetHouses,logReserve:entry.gatherReserve});
+  }
+  function paceGrowth(entry){
+    const houses=entry.game.houses.length;if(!entry.hasFoodRoute)return;
+    if(entry.growthTarget===null){entry.growthTarget=houses;entry.musterGoal=entry.recruits+1;entry.growthPauseUntil=elapsed+(militaryEnabled?15:45);}
+    if(houses>=entry.growthTarget){
+      if(entry.growthPauseUntil===Infinity){entry.musterGoal=entry.recruits+1;entry.growthPauseUntil=elapsed+(militaryEnabled?15:75);}
+      if(elapsed>=entry.growthPauseUntil&&(!militaryEnabled||entry.recruits>=entry.musterGoal)&&entry.growthTarget<15){entry.growthTarget=Math.min(15,(Math.floor(houses/3)+1)*3);entry.growthPauseUntil=Infinity;}
+    }
+    entry.growthPhase=houses>=entry.growthTarget?'muster':'growth';
+  }
+  for(const [index,entry]of entries.entries()){
+    if(match)entry.due=index/Math.max(1,entries.length)*3;
+    entry.bot.setPolicy({targetHouses:6,logReserve:0});
+  }
+  function fail(entry,key,code){
+    entry.failures.set(key,{code,retryAt:elapsed+(code==='not-enough-resources'?3:code==='route-blocked'||code==='invalid-alignment'?120:30)});
+    entry.state=code==='not-enough-resources'?'saving':'finding-loop';
+  }
+  const retryAt=(entry,key)=>Math.max(entry.failures.get(key)?.retryAt??0,entry.probes.get(key)?.yieldUntil??0);
+  function reshape(entry,key,code){
+    const probe=entry.probes.get(key);
+    if(!probe||!['route-blocked','invalid-alignment'].includes(code)||probe.attempt>ROUTE_VARIANTS+probe.junctions.length&&!probe.priority.length)return false;
+    // An awkward approach gets a few tries, then gives other useful partners
+    // a turn. One impossible Food link cannot monopolize the entire opening.
+    if(probe.tested%3===0)probe.yieldUntil=elapsed+9;
+    entry.state='shaping-loop';return true;
+  }
   function commit(request,plan){
     const {entry,from,to,options,key}=request;
     if(!canCommand(entry)){entry.state='tps';return;}
-    if(!plan?.siteValid||plan.valid===false&&plan.code!=='not-enough-resources'){fail(entry,key,plan?.code??'route-blocked');return;}
-    // Recheck spendable resources after worker adoption: a train or house
-    // purchase may have consumed them while this geometry was being checked.
+    if(!plan?.siteValid||plan.valid===false&&plan.code!=='not-enough-resources'){
+      if(reshape(entry,key,plan?.code))return;fail(entry,key,plan?.code??'route-blocked');return;
+    }
     if(!Number.isFinite(plan.cost)||availableResources(entry)-plan.cost<reserveFor(plan.cost,request.closing)){fail(entry,key,'not-enough-resources');return;}
     const result=railways.build(from,to,{...options,requireCached:true});
-    if(result.ok){entry.routes++;stats.routes++;entry.state='closing-loop';onRailBuild(result);}
+    if(result.ok){entry.routes++;stats.routes++;entry.state='closing-loop';entry.failures.delete(key);onRailBuild(result);}
     else fail(entry,key,result.code);
   }
   function finishPending(){
-    const request=pending;if(!request?.response)return;
+    const request=pending;if(!request?.response)return false;
     pending=null;const {response,from,to,options,geometryKey,entry,key}=request;
-    if(response.error||response.stale){fail(entry,key,'planning-unavailable');return;}
-    if(railways.geometryKey(from,to,options)!==geometryKey||!railways.adoptPreview(from,to,response.result,geometryKey,options)){entry.state='replanning';return;}
-    commit(request,response.result);
+    if(response.error){fail(entry,key,'planning-unavailable');return true;}
+    if(response.stale||railways.geometryKey(from,to,options)!==geometryKey||!railways.adoptPreview(from,to,response.result,geometryKey,options)){
+      entry.state='replanning';entry.due=Math.min(entry.due,elapsed+.2);return true;
+    }
+    commit(request,response.result);return true;
   }
   function decide(entry){
     stats.decisions++;
-    if(!canCommand(entry)){entry.state='tps';entry.bot.setPolicy({paused:true});return;}
+    if(!canCommand(entry)){entry.state='tps';entry.resourceReserve=0;entry.foodReserve=0;entry.bot.setPolicy({paused:true});return;}
     if(match)entry.bot.setPolicy({paused:false});
-    const city=entry.game.cities.find(city=>!city.steward);
-    if(!city||city.level<2){entry.state='growing-station';entry.targetHouses=6;entry.bot.setPolicy({targetHouses:6,logReserve:0});return;}
-    const cityState=economy.city(city.id),ownedTrains=economy.trains.filter(train=>train.ownerId===entry.game.ownerId);
-    entry.trains=ownedTrains.length;
-    if(ownedTrains.length){
-      entry.targetHouses=15;entry.state=entry.game.houses.length>=15?'trading':'growing';
-      entry.bot.setPolicy({targetHouses:15,logReserve:0});return;
+    const city=entry.game.cities.find(city=>!city.steward),houses=entry.game.houses.length,ownerId=entry.game.ownerId;
+    entry.level=city?.level??0;
+    if(!city||city.level<2){
+      entry.state='growing-station';entry.resourceReserve=Math.max(8,(6-houses)*LOOP_ECONOMY_RULES.houseResources);entry.foodReserve=Math.max(2,(6-houses)*LOOP_ECONOMY_RULES.houseFood);
+      entry.targetHouses=6;entry.bot.setPolicy({targetHouses:6,logReserve:0});return;
     }
-    entry.targetHouses=Math.max(6,Math.min(15,entry.game.houses.length));entry.bot.setPolicy({targetHouses:entry.targetHouses,logReserve:0});
-    const loops=cityState?.loops??[];
-    if(loops.length){
-      // A purchased engine is lost if its first departure cannot be funded.
-      // Wait for real trade income instead of repeatedly burning construction
-      // Resources; an affordable shorter circuit can still start trading.
-      const wallet=economy.resourcesAt?.(entry.game.ownerId)??entry.game.resourcesAt?.()??{};
-      const gold=wallet.gold??entry.game.gold??0;
-      const ranked=loops.filter(loop=>{
-        const fare=loop.departureGold??Math.max(0,(loop.cityIds?.length??2)-1)*LOOP_ECONOMY_RULES.pickupGold;
-        return Number.isSafeInteger(fare)&&fare>=0&&Number.isFinite(gold)&&gold>=fare;
-      }).sort((a,b)=>a.cost-b.cost||a.length-b.length);
-      if(!ranked.length){
-        entry.state='saving-fare';entry.targetHouses=15;
-        entry.bot.setPolicy({targetHouses:15,logReserve:loopTrainCost(2)});return;
-      }
-      const purchased=economy.buyTrain(city.id,ranked[0].id,entry.game.ownerId);
-      if(purchased.ok){entry.trains++;stats.trains++;entry.state='trading';}
-      else entry.state='saving-train';return;
-    }
-    const snapshot=railways.snapshot(),connections=snapshot.connections??[],cities=snapshot.cities??railways.cities??[];
-    const coverage=match?(railways.rangeCities?.(entry.game.ownerId)??[city]):[city];
-    let available=cities.filter(other=>other.id!==city.id&&other.level>=2&&coverage.some(center=>distance(center,other)<=railways.maxConnectionDistance));
-    const incomplete=available.filter(other=>connections.some(link=>link.from===city.id&&link.to===other.id)&&!connections.some(link=>link.from===other.id&&link.to===city.id));
-    // Do not drain the train budget buying unrelated outward tracks while a
-    // paid approach is waiting for its return. Finish that investment first.
-    if(incomplete.length)available=incomplete;
-    const resource=cityState?.resource??'resources';
-    const score=other=>{
-      const type=economy.city(other.id)?.resource;
-      return (type==='food'?35:type!==resource?20:0)-distance(city,other)*.1;
+    const cityState=economy.city(city.id),loops=cityState?.loops??[],fleet=economy.trains,owned=fleet.filter(train=>train.ownerId===ownerId),balance=wallet(entry);
+    const snapshot=network(),connections=snapshot.connections??[],cities=snapshot.cities??railways.cities??[],cityById=new Map(cities.map(c=>[c.id,c]));
+    refreshJunctions(entry,snapshot,cityById);
+    const resourceTypes=new Map([[city.id,'resources']]);
+    const resourceOf=id=>{
+      if(!resourceTypes.has(id)){const other=cityById.get(id);resourceTypes.set(id,foodCities.has(id)||other?.neutral?'food':roster.has(other?.ownerId)?'resources':economy.city(id)?.resource);}
+      return resourceTypes.get(id);
     };
-    available.sort((a,b)=>(a.id===entry.partnerId?-100:0)-(b.id===entry.partnerId?-100:0)||score(b)-score(a)||a.id.localeCompare(b.id));
+    const idsFor=train=>train.cars?.map(car=>car.cityId)??loops.find(loop=>loop.id===train.loopId)?.cityIds??[];
+    const served=new Map();for(const train of owned)for(const id of new Set(idsFor(train)))if(id!==city.id)served.set(id,(served.get(id)??0)+1);
+    entry.trains=owned.length;entry.hasFoodRoute=[...served.keys()].some(id=>resourceOf(id)==='food');
+    entry.hasAlliedRoute=[...served.keys()].some(id=>cityById.get(id)?.ownerId!==ownerId&&allied(ownerId,cityById.get(id)?.ownerId));
+    paceGrowth(entry);
+    const growing=houses<15,food=balance.food??entry.game.food??0,gold=balance.gold??entry.game.gold??0;
+    work(entry,{targetHouses:owned.length?15:Math.max(6,houses),reserve:owned.length?8:loopTrainCost(2),food:growing?2:0});
+    entry.state=owned.length?(entry.growthPhase==='muster'?'mustering':growing?'growing':'trading'):'finding-loop';
+    // Every city needs Food; allied material circuits also circulate the same
+    // Gold between teammates. Prefer an unserved supplier over duplicate trains.
+    const scoreLoop=loop=>{
+      const destinations=(loop.cityIds??[]).filter(id=>id!==city.id);let score=0;
+      for(const id of destinations){
+        const copies=served.get(id)??0,other=cityById.get(id),type=resourceOf(id);
+        if(type==='food')score+=!entry.hasFoodRoute?200:copies===0?20:food<6&&(militaryEnabled||houses>=12)&&copies<2&&gold>=20?90:0;
+        else if(other&&allied(ownerId,other.ownerId)){
+          const inbound=fleet.filter(train=>train.ownerId===other.ownerId&&idsFor(train).includes(city.id)).length;
+          score+=copies===0?100:copies<inbound&&gold>=8?45:0;
+        }else if(!match&&copies===0)score+=55;
+      }
+      return score-(loop.length??0)*.015;
+    };
+    const candidates=loops.map(loop=>({loop,score:scoreLoop(loop)})).filter(candidate=>candidate.score>0&&
+      // Six stations are plenty for a readable local railway; never build a
+      // gigantic incidental circuit when a compact one serves the same need.
+      (candidate.loop.cityIds?.length??2)<=6).sort((a,b)=>b.score-a.score||(a.loop.length??0)-(b.loop.length??0)||a.loop.id.localeCompare(b.loop.id));
+    const fleetCap=houses>=12?5:3;
+    if(owned.length<fleetCap&&candidates.length){
+      const ranked=candidates.filter(({loop})=>{
+        const fare=loop.departureGold??Math.max(0,(loop.cityIds?.length??2)-1)*LOOP_ECONOMY_RULES.pickupGold;
+        return Number.isSafeInteger(fare)&&fare>=0&&Number.isFinite(gold)&&gold>=fare*(owned.length?4:1);
+      });
+      if(ranked.length){
+        const next=ranked[0].loop,cost=next.cost??loopTrainCost(next.cityIds?.length??2);
+        work(entry,{targetHouses:owned.length?15:Math.max(6,houses),reserve:cost,freeze:!owned.length});
+        const purchased=economy.buyTrain(city.id,next.id,ownerId);
+        if(purchased.ok){entry.trains++;stats.trains++;entry.state='trading';if(next.cityIds?.some(id=>resourceOf(id)==='food'))entry.hasFoodRoute=true;paceGrowth(entry);work(entry,{targetHouses:15,reserve:8});}
+        else entry.state='saving-train';
+        return;
+      }
+      // Lack of fares must not stop connecting allies that can pay this city.
+      entry.state='saving-fare';work(entry,{targetHouses:15,reserve:loopTrainCost(2)});
+    }
+    if(pending)return;
+    const coverage=match?(railways.rangeCities?.(ownerId)??[city]):[city];
+    let available=cities.filter(other=>other.id!==city.id&&other.level>=2&&coverage.some(center=>distance(center,other)<=railways.maxConnectionDistance)&&
+      (!match||resourceOf(other.id)==='food'||allied(ownerId,other.ownerId)));
+    const links=other=>({out:connections.some(link=>link.from===city.id&&link.to===other.id),back:connections.some(link=>link.from===other.id&&link.to===city.id)});
+    function foodReturnPath(start,end){
+      const queue=[{id:start,path:[start],food:resourceOf(start)==='food'}];
+      // Team-local paths only, at most three existing edges and 64 states.
+      // This detects a useful closing edge without enumerating arbitrary loops.
+      for(let index=0;index<queue.length&&index<64;index++){
+        const step=queue[index];if(step.path.length>3)continue;
+        for(const id of (directedNeighbors.get(step.id)??[]).slice(0,8)){
+          if(step.path.includes(id))continue;const next=cityById.get(id),type=resourceOf(id);
+          if(!next||match&&type!=='food'&&!allied(ownerId,next.ownerId))continue;
+          const food=step.food||type==='food',path=[...step.path,id];
+          if(id===end){if(food)return path;continue;}
+          if(path.length<4&&queue.length<64)queue.push({id,path,food});
+        }
+      }
+      return null;
+    }
+    const foodClosures=new Map();
+    for(const other of available){
+      const pair=links(other);if(pair.out&&pair.back)continue;
+      const partnerNeedsFood=byOwner.has(other.ownerId)&&!byOwner.get(other.ownerId).hasFoodRoute;
+      if(entry.hasFoodRoute&&!partnerNeedsFood)continue;
+      const alternatives=[];
+      if(!pair.out){const path=foodReturnPath(other.id,city.id);if(path)alternatives.push({from:city.id,to:other.id,path});}
+      if(!pair.back){const path=foodReturnPath(city.id,other.id);if(path)alternatives.push({from:other.id,to:city.id,path});}
+      alternatives.sort((a,b)=>Number(retryAt(entry,`${a.from}>${a.to}`)>elapsed)-Number(retryAt(entry,`${b.from}>${b.to}`)>elapsed)||a.path.length-b.path.length);
+      if(alternatives.length)foodClosures.set(other.id,alternatives[0]);
+    }
+    const routeFor=other=>foodClosures.get(other.id)??(links(other).out?{from:other.id,to:city.id}:{from:city.id,to:other.id});
+    const incomplete=available.filter(other=>{const pair=links(other),route=routeFor(other),key=`${route.from}>${route.to}`;return (pair.out!==pair.back||foodClosures.has(other.id))&&!(retryAt(entry,key)>elapsed);});
+    if(incomplete.length)available=incomplete;
+    else available=available.filter(other=>{
+      if(resourceOf(other.id)==='food')return !entry.hasFoodRoute;
+      return !entry.hasAlliedRoute||houses>=12&&!(served.get(other.id)>0);
+    });
+    const score=other=>{
+      const pair=links(other),type=resourceOf(other.id),friendly=allied(ownerId,other.ownerId);
+      return (foodClosures.has(other.id)?(foodClosures.get(other.id).path.length>2?1000:400):0)+(pair.out||pair.back?300:0)+(type==='food'&&!entry.hasFoodRoute?200:friendly?120:55)-distance(city,other)*.35;
+    };
+    available.sort((a,b)=>score(b)-score(a)||(a.id===entry.partnerId?-1:b.id===entry.partnerId?1:0)||a.id.localeCompare(b.id));
     let previewBudget=match?1:3;
     for(const partner of available){
-      // Directed city links are distinct: the return route must close the
-      // circle, and cannot reuse the outward track against its arrows.
-      const outward=connections.some(link=>link.from===city.id&&link.to===partner.id);
-      const returning=connections.some(link=>link.from===partner.id&&link.to===city.id);
-      if(outward&&returning)continue;
-      const from=outward?partner.id:city.id,to=outward?city.id:partner.id,key=`${from}>${to}`;
-      if(entry.failures.get(key)?.retryAt>elapsed)continue;
+      const pair=links(partner);if(pair.out&&pair.back)continue;
+      const {from,to}=routeFor(partner),key=`${from}>${to}`,closing=pair.out||pair.back||foodClosures.has(partner.id);
+      if(retryAt(entry,key)>elapsed)continue;
       if(previewBudget--<=0)return;
       let probe=entry.probes.get(key);
-      if(!probe||probe.revision!==railways.revision||probe.attempt>ROUTE_VARIANTS){probe={revision:railways.revision,attempt:0,baseline:null};entry.probes.set(key,probe);}
-      const options=loopBotRouteOptions(cities.find(candidate=>candidate.id===from)??city,cities.find(candidate=>candidate.id===to)??partner,entry.game.ownerId,probe.attempt,probe.baseline??{},world);stats.previews++;
+      // An unrelated team adding a line must not restart this route's detour
+      // search. Refresh its baseline only after a full, bounded search cycle.
+      if(!probe||probe.attempt>ROUTE_VARIANTS+probe.junctions.length&&!probe.priority.length){
+        const junctions=loopBotJunctionOptions(snapshot,cityById.get(from)??city,cityById.get(to)??partner,ownerId,world);
+        probe={from,to,attempt:0,tested:0,baseline:null,junctions,signature:approachSignature(from,to),priority:[],seenJunctions:new Set(junctions.map(junctionKey))};entry.probes.set(key,probe);
+      }
+      const attempt=probe.attempt,priority=attempt>0?probe.priority.shift():null,junction=attempt>0&&attempt<=probe.junctions.length?probe.junctions[attempt-1]:null;
+      const options=priority??junction??loopBotRouteOptions(cityById.get(from)??city,cityById.get(to)??partner,ownerId,attempt===0?0:attempt-probe.junctions.length,probe.baseline??{},world);stats.previews++;
       const preview=railways.preview(from,to,options);
-      if(probe.attempt===0)probe.baseline=preview;probe.attempt++;
+      if(probe.attempt===0)probe.baseline=preview;if(!priority)probe.attempt++;probe.tested++;
       if(!preview?.siteValid){
-        if(['route-blocked','invalid-alignment'].includes(preview?.code)&&probe.attempt<=ROUTE_VARIANTS){entry.state='shaping-loop';return;}
+        if(reshape(entry,key,preview?.code))return;
         fail(entry,key,preview?.code??'route-blocked');continue;
       }
-      if(!Number.isFinite(preview.cost)||availableResources(entry)-preview.cost<reserveFor(preview.cost,outward)){fail(entry,key,'not-enough-resources');continue;}
+      const budget=Number.isFinite(preview.cost)?preview.cost+reserveFor(preview.cost,closing):loopTrainCost(2);
+      work(entry,{targetHouses:owned.length?15:Math.max(6,houses),reserve:budget,freeze:true});
+      if(!Number.isFinite(preview.cost)||availableResources(entry)<budget){
+        // A valid corridor remains the goal while the founder gathers. Do not
+        // waste the following decision on a different geometric candidate.
+        if(priority)probe.priority.unshift(priority);else probe.attempt=Math.max(0,probe.attempt-1);probe.tested--;entry.partnerId=partner.id;fail(entry,key,'not-enough-resources');return;
+      }
       entry.partnerId=partner.id;stats.validations++;
-      const request={entry,from,to,options,key,closing:outward,geometryKey:railways.geometryKey(from,to,options),response:null};
+      const request={entry,from,to,options,key,closing,geometryKey:railways.geometryKey(from,to,options),response:null};
       if(planRoute){
         pending=request;entry.state='planning';
         try{Promise.resolve(planRoute(from,to,options)).then(response=>{if(!disposed&&pending===request)request.response=response??{error:true};},()=>{if(!disposed&&pending===request)request.response={error:true};});}
@@ -133,18 +276,25 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
       return;
     }
   }
+  const strategy=ownerId=>{
+    const entry=byOwner.get(ownerId);return entry?{resourceReserve:entry.resourceReserve,foodReserve:entry.foodReserve,gatherReserve:entry.gatherReserve,targetHouses:entry.targetHouses,state:entry.state,
+      trains:entry.trains,hasFoodRoute:entry.hasFoodRoute,hasAlliedRoute:entry.hasAlliedRoute,phase:entry.growthPhase}:null;
+  };
   return {
     update(dt){
       if(disposed||!Number.isFinite(dt)||dt<=0||!entries.length)return;
-      elapsed+=Math.min(dt,60);if(pending&&!canCommand(pending.entry)){pending.entry.state='tps';pending=null;}if(pending){finishPending();return;}
+      elapsed+=Math.min(dt,60);if(pending&&!canCommand(pending.entry)){pending.entry.state='tps';pending=null;}
+      if(finishPending())return;
       if(elapsed+1e-9<nextDecision)return;
       for(let offset=0;offset<entries.length;offset++){
-        const index=(cursor+offset)%entries.length,entry=entries[index];if(elapsed<entry.due)continue;
+        const index=(cursor+offset)%entries.length,entry=entries[index];if(elapsed<entry.due||pending?.entry===entry)continue;
         entry.due=elapsed+3;cursor=(index+1)%entries.length;nextDecision=elapsed+decisionInterval;decide(entry);break;
       }
     },
-    snapshot(){return entries.map(entry=>({id:entry.config.id,ownerId:entry.game.ownerId,profile:'loop-builder',targetHouses:entry.targetHouses,
-      state:entry.state,routes:entry.routes,trains:entry.trains,partnerId:entry.partnerId,failedPairs:entry.failures.size}));},
+    strategy,
+    recordRecruitment(ownerId,_kind){const entry=byOwner.get(ownerId);if(entry)entry.recruits++;},
+    snapshot(){return entries.map(entry=>({id:entry.config.id,ownerId:entry.game.ownerId,profile:'team-trader',...strategy(entry.game.ownerId),
+      routes:entry.routes,partnerId:entry.partnerId,failedPairs:entry.failures.size}));},
     get stats(){return {...stats};},get planning(){return Boolean(pending);},
     dispose(){disposed=true;pending=null;for(const entry of entries){entry.failures.clear();entry.probes.clear();}},
   };

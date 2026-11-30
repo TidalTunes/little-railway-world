@@ -1,4 +1,5 @@
 import {isHarvestableWood} from './harvestable-wood.js';
+import {isMineableOre} from './harvestable-ore.js';
 import {SETTLEMENT,settlementTreeId} from './settlement-game.js';
 import {worldSurface} from './world-model.js';
 import {settlementDoor} from './settlement-paths.js';
@@ -23,7 +24,7 @@ class Queue{
  * house, road and milestone; the bot only chooses inputs and walks to them.
  * Its CPU scenery catalogue remains available when no camera is nearby. */
 export function createPlayerBot(world,game,{config,getPlacements=()=>world.gameplay?.botScenery??[],
-  getRevision=()=>game.spatialRevision??game.revision,onChop=()=>{},onBuild=()=>{},surfaceAt=(x,z)=>worldSurface(world,x,z),policy:initialPolicy={},getRole=()=>config?.role??'hybrid',coarseUpdates=false}={}){
+  getRevision=()=>game.spatialRevision??game.revision,onChop=()=>{},onMine=()=>{},onBuild=()=>{},surfaceAt=(x,z)=>worldSurface(world,x,z),policy:initialPolicy={},getRole=()=>config?.role??'hybrid',coarseUpdates=false}={}){
   if(!finite(config?.spawn)||!finite(config?.starterHouse))throw new TypeError('Player bot requires a spawn and starting house');
   const position={x:config.spawn.x,y:surfaceAt(config.spawn.x,config.spawn.z).height+.035,z:config.spawn.z};
   const distance=(a,b)=>surfaceDistance(world,a,b),offset=(point,x,z)=>surfaceOffset(world,point.x,point.z,x,z),delta=(a,b)=>surfaceDisplacement(world,a,b);
@@ -31,11 +32,11 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
   const anchor={...config.starterHouse},phase=hash(`${world.seed}:${config.id}`)*tau,terrainCache=new Map();
   let heading=config.spawn.heading??0,speed=0,gait=0,swingTime=0,state='thinking',cooldown=hash(config.id)*.4;
   let revision=null,placements=[],obstacles=new Map(),route=[],routeIndex=0,job=null,impact=false,stopped=false;
-  let siteIndex=0,sites=[],clearingTree=null,treeChoices=[],treeIndex=0,chosenRevision=null,planner=null;
-  let constructionTime=0,elapsed=0,statusRevision=-1,houseCount=1,level=0,timberDelivery=null,planningSteps=Infinity,anchorHasHomes=true;
+  let siteIndex=0,siteLayout='',sites=[],clearingTree=null,treeChoices=[],treeIndex=0,chosenRevision=null,planner=null;
+  let constructionTime=0,elapsed=0,statusRevision=-1,houseCount=1,level=0,timberDelivery=null,planningSteps=Infinity,anchorHasHomes=true,nextMineAt=0;
   let policy={targetHouses:PLAYER_BOT.targetHouses,logReserve:0,allowChop:true,paused:false,...initialPolicy};
   function updateStatus(){if(statusRevision!==(game.spatialRevision??game.revision)){statusRevision=game.spatialRevision??game.revision;houseCount=game.houses.length;level=game.cities[0]?.level??0;}}
-  const stats={distance:0,trees:0,logsEarned:0,logsDeposited:0,deliveries:0,houses:0,routeSearches:0,routeNodes:0,siteChecks:0,blocked:0};
+  const stats={distance:0,trees:0,oreStrikes:0,logsEarned:0,logsDeposited:0,deliveries:0,houses:0,routeSearches:0,routeNodes:0,siteChecks:0,blocked:0};
 
   function refresh(){
     const next=getRevision(anchor);if(next===revision)return;
@@ -43,12 +44,19 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
     // Most of the world's trees are irrelevant to this town. Keep one small,
     // stable source array per world mutation, including any foreign buildings.
     const ownHomes=game.houses;
-    if(world.gameplay?.match&&anchorHasHomes&&!ownHomes.length){
+    const assignedCity=world.gameplay?.match?game.cities.find(city=>!city.steward):null;
+    const assignedHomes=assignedCity?ownHomes.filter(home=>home.cityId===assignedCity.id):ownHomes.filter(home=>!home.steward);
+    if(world.gameplay?.match&&assignedHomes.length&&!assignedHomes.some(home=>distance(home,anchor)<=SETTLEMENT.connectionRange)){
+      // A TPS founder can lose one city and receive another while its builder
+      // is asleep, never observing the intervening empty ownership state.
+      // Replan around its assigned city; the founder still walks there from
+      // its actual position under ordinary collision, reach and speed rules.
+      relocateAnchor(assignedHomes[0]);
+    }else if(world.gameplay?.match&&anchorHasHomes&&!ownHomes.length){
       // A losing founder keeps walking from their real location but starts a
       // fresh neighbourhood, rather than donating every future home forever.
       for(let i=0;i<12;i++){const a=phase+i*2.39996323,p=offset(config.starterHouse,Math.sin(a)*(24+i*2),Math.cos(a)*(24+i*2)),ground=surfaceAt(p.x,p.z);
-        if(ground&&['ground','mountain'].includes(ground.type)){anchor.x=p.x;anchor.z=p.z;break;}}
-      createSites();
+        if(ground&&['ground','mountain'].includes(ground.type)){relocateAnchor(p);break;}}
     }
     anchorHasHomes=ownHomes.length>0;
     const seen=new Set();placements=[];
@@ -60,7 +68,7 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
     for(const item of placements){
       if(!(solidKinds.has(item.kind)||item.kind==='nature'&&item.style==='outcrop')||isHarvestableWood(item)&&game.isTreeRemoved(item))continue;
       const scale=item.scale??1,circle=item.kind==='tree'||['rock','cactus','nature'].includes(item.kind);
-      const radius=(item.kind==='tree'?.14*scale:item.kind==='rock'?.59*scale:item.kind==='cactus'?.31*scale:item.radius??1);
+      const radius=(item.kind==='tree'?.14*scale:item.kind==='rock'?(item.collisionRadius??.59*scale):item.kind==='cactus'?.31*scale:item.radius??1);
       const halfWidth=(item.width??(item.kind==='house'?2.2:3.5))*scale/2,halfDepth=(item.depth??(item.kind==='house'?2.2:3.5))*scale/2;
       const bound=(circle?radius:Math.hypot(halfWidth,halfDepth))+PLAYER_BOT.radius+.04;
       const local=delta(anchor,item),angle=item.rotationSpace==='surface'?item.rotation??0:surfaceHeading(world,item.x,item.z,item.rotation??0);
@@ -69,7 +77,10 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
         const key=`${x}:${z}`;if(!obstacles.has(key))obstacles.set(key,[]);obstacles.get(key).push(shape);
       }
     }
-    treeChoices=[];treeIndex=0;siteIndex=0;clearingTree=null;chosenRevision=null;
+    treeChoices=[];treeIndex=0;chosenRevision=null;
+    const layout=ownHomes.map(home=>home.id).join('|');
+    if(layout!==siteLayout){siteLayout=layout;siteIndex=0;clearingTree=null;}
+    else if(clearingTree&&(game.isTreeRemoved(clearingTree)||!placements.some(item=>item.id===clearingTree.id)))clearingTree=null;
   }
   function ground(point){
     // Navigation and feet use the same surface source. Cache only exact rounded
@@ -158,22 +169,32 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
     }
     state='waiting';cooldown=3;
   }
-  function* chooseTree(preferred=null){
+  const resourcesNeeded=()=>{
+    if(game.logs<policy.logReserve)return true;
+    if(game.houses.length>=policy.targetHouses)return false;
+    const cost=game.constructionCost??{timber:SETTLEMENT.houseCost,tools:0};
+    const resources=policy.resourcesAt?.(anchor)??game.resourcesAt?.(anchor)??{timber:game.logs,tools:0};
+    return (resources.tools??0)>=(cost.tools??0)&&(resources.food??0)>=(cost.food??0)
+      &&(resources.resources??resources.timber??0)<(cost.resources??cost.timber??0);
+  };
+  function* chooseResource(preferred=null){
     if(!treeChoices.length||chosenRevision!==revision||preferred){
-      treeChoices=placements.filter(item=>isHarvestableWood(item)&&!game.isTreeRemoved(item)&&distance(item,anchor)<=PLAYER_BOT.searchRadius)
+      treeChoices=placements.filter(item=>(isHarvestableWood(item)&&!game.isTreeRemoved(item)
+        ||!preferred&&world.gameplay?.economy==='loops'&&isMineableOre(item))&&distance(item,anchor)<=PLAYER_BOT.searchRadius)
         .sort((a,b)=>(preferred&&a.id===preferred.id?-1e4:distance(position,a)+distance(anchor,a)*.2)
           -(preferred&&b.id===preferred.id?-1e4:distance(position,b)+distance(anchor,b)*.2));
       treeIndex=0;chosenRevision=revision;
     }
-    // Two trees, at most two full route searches each, per decision tick.
+    // Two sources, at most two full route searches each, per decision tick.
     for(let attempt=0;attempt<2&&treeIndex<treeChoices.length;attempt++,treeIndex++){
-      const tree=treeChoices[treeIndex];if(game.isTreeRemoved(tree))continue;
+      const tree=treeChoices[treeIndex],ore=isMineableOre(tree);if(!ore&&game.isTreeRemoved(tree))continue;
       const angle=direction(tree,position);
       for(const offset of [0,Math.PI/2,-Math.PI/2,Math.PI]){
-        const target=surfaceOffset(world,tree.x,tree.z,Math.sin(angle+offset)*.86,Math.cos(angle+offset)*.86);
+        const reach=ore?Math.min(SETTLEMENT.mineReach-.06,Math.max(1.05,(tree.collisionRadius??.59*(tree.scale??1))+PLAYER_BOT.radius+.08)):.86;
+        const target=surfaceOffset(world,tree.x,tree.z,Math.sin(angle+offset)*reach,Math.cos(angle+offset)*reach);
         if(!clear(target))continue;
         if(offset!==0&&Math.abs(offset)!==Math.PI&& !clearSegment(position,target))continue;
-        const points=yield* navigate(target);if(points){beginRoute(points,{kind:'tree',tree});return true;}
+        const points=yield* navigate(target);if(points){beginRoute(points,{kind:ore?'ore':'tree',tree});return true;}
       }
     }
     if(treeIndex>=treeChoices.length){treeChoices=[];cooldown=2;}
@@ -191,15 +212,26 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
       }
     }
   }
+  function relocateAnchor(point){
+    anchor.x=point.x;anchor.z=point.z;siteLayout='';siteIndex=0;clearingTree=null;
+    planner=null;route=[];routeIndex=0;job=null;timberDelivery=null;
+    state='thinking';stopped=false;cooldown=0;speed=0;swingTime=0;constructionTime=0;
+    createSites();
+  }
   function* chooseHouse(){
     const houses=game.houses;
-    for(let checks=0;checks<5&&siteIndex<sites.length;checks++,siteIndex++){
-      yield;
+    for(let checks=0;checks<5&&siteIndex<sites.length;siteIndex++){
       const site=sites[siteIndex];if(houses.length&&!houses.some(home=>distance(site,home)<=SETTLEMENT.connectionRange))continue;
+      checks++;yield;
       const facing=direction(position,site);
       stats.siteChecks++;
       const evaluation=game.evaluateBuild(site,{placements,heading:facing,player:position,enforceReach:false});
-      if(!evaluation.siteValid){
+      // Clearing a foundation often leaves the founder inside that very
+      // blueprint. Step outside it, then let build() validate the site again;
+      // otherwise dense woodland can trap a funded founder indefinitely.
+      const selfBlocked=evaluation.code==='player-blocked'&&distance(position,site)
+        <Math.hypot(SETTLEMENT.houseWidth,SETTLEMENT.houseDepth)/2+SETTLEMENT.playerRadius+.12;
+      if(!evaluation.siteValid&&!selfBlocked){
         if(evaluation.code==='tree-blocked'&&!clearingTree)clearingTree=placements.filter(item=>isHarvestableWood(item)&&!game.isTreeRemoved(item)&&distance(item,site)<Math.hypot(SETTLEMENT.houseWidth,SETTLEMENT.houseDepth)/2+(item.radius??.85*(item.scale??1))+SETTLEMENT.clearance)
           .sort((a,b)=>distance(a,position)-distance(b,position))[0]??null;
         continue;
@@ -208,7 +240,7 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
       // must not send the traveller to an unpaid construction job.
       if(!evaluation.affordable)continue;
       const nextJob={kind:'house',site:{...site},heading:facing};
-      if(distance(position,site)<SETTLEMENT.buildReach-.3){
+      if(!selfBlocked&&distance(position,site)<SETTLEMENT.buildReach-.3){
         job=nextJob;state='building';constructionTime=0;return true;
       }
       const fromAngle=direction(site,position);
@@ -218,7 +250,7 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
       }
     }
     if(siteIndex>=sites.length){
-      if(clearingTree&&policy.allowChop){const tree=clearingTree;clearingTree=null;siteIndex=0;return yield* chooseTree(tree);}
+      if(clearingTree&&policy.allowChop){const tree=clearingTree;clearingTree=null;siteIndex=0;return yield* chooseResource(tree);}
       siteIndex=0;cooldown=2;
     }
     return false;
@@ -232,7 +264,7 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
     // Production supplies remain useful after reaching the current housing
     // milestone. This reserve is explicit and bounded by the economic policy.
     if(game.logs<policy.logReserve){
-      if(policy.allowChop)yield* chooseTree();else{state='waiting';cooldown=1;}
+      if(policy.allowChop)yield* chooseResource();else{state='waiting';cooldown=1;}
       return;
     }
     if(game.houses.length>=policy.targetHouses){
@@ -243,7 +275,7 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
         const homes=game.houses,center={x:homes.reduce((sum,p)=>sum+p.x,0)/homes.length,z:homes.reduce((sum,p)=>sum+p.z,0)/homes.length};
         const tree=placements.filter(p=>isHarvestableWood(p)&&!game.isTreeRemoved(p)&&distance(p,center)<18)
           .sort((a,b)=>distance(a,center)-distance(b,center))[0];
-        if(tree)yield* chooseTree(tree);
+        if(tree)yield* chooseResource(tree);
       }
       return;
     }
@@ -252,7 +284,7 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
     if((resources.tools??0)<(cost.tools??0)||(resources.food??0)<(cost.food??0)){
       state='waiting';cooldown=1;
     }else if((resources.resources??resources.timber??0)<(cost.resources??cost.timber??0)){
-      if(policy.allowChop)yield* chooseTree();else{state='waiting';cooldown=1;}
+      if(policy.allowChop)yield* chooseResource();else{state='waiting';cooldown=1;}
     }else yield* chooseHouse();
   }
   function planStep(){
@@ -278,14 +310,25 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
         travelled+=amount;remaining-=amount;if(amount>=length-1e-8)routeIndex++;
       }
       stats.distance+=travelled;gait+=travelled*tau/1.05;speed=travelled/step;
-      if(routeIndex>=route.length){state=job.kind==='tree'?'chopping':job.kind==='depot'?'depositing':'building';if(state==='chopping'){swingTime=PLAYER_BOT.swingDuration;impact=false;heading=direction(position,job.tree);}else constructionTime=0;}
-    }else if(state==='chopping'){
+      if(routeIndex>=route.length){state=job.kind==='tree'?'chopping':job.kind==='ore'?'mining':job.kind==='depot'?'depositing':'building';if(state==='chopping'||state==='mining'){swingTime=PLAYER_BOT.swingDuration;impact=false;heading=direction(position,job.tree);}else constructionTime=0;}
+    }else if(state==='chopping'||state==='mining'){
       swingTime=Math.max(0,swingTime-step);
       if(!impact&&swingTime<=PLAYER_BOT.swingDuration-PLAYER_BOT.swingImpact){
-        impact=true;const result=game.chop(job.tree,{player:position});
-        if(result.ok){stats.trees++;stats.logsEarned+=result.logs;onChop(result,job.tree,{...position});}
+        impact=true;const ore=job.kind==='ore',result=ore?game.mine(job.tree,{player:position}):game.chop(job.tree,{player:position});
+        if(ore){
+          nextMineAt=elapsed+(result.cooldown??result.remainingSeconds??0);
+          if(result.ok){stats.oreStrikes++;stats.logsEarned+=result.amount;onMine(result,job.tree,{...position});}
+          else if(result.code!=='mining-cooldown'){job=null;state='thinking';cooldown=1;swingTime=0;return;}
+        }else if(result.ok){stats.trees++;stats.logsEarned+=result.logs;onChop(result,job.tree,{...position});}
       }
-      if(!swingTime){job=null;state='thinking';cooldown=.2;}
+      if(!swingTime){
+        if(job.kind==='ore'&&policy.allowChop&&!policy.paused&&resourcesNeeded()){
+          state='mining-rest';cooldown=Math.max(0,nextMineAt-elapsed-PLAYER_BOT.swingImpact);
+        }else{job=null;state='thinking';cooldown=.2;}
+      }
+    }else if(state==='mining-rest'){
+      if(!policy.allowChop||policy.paused||!resourcesNeeded()){job=null;state='thinking';cooldown=0;}
+      else if(!cooldown){state='mining';swingTime=PLAYER_BOT.swingDuration;impact=false;}
     }else if(state==='depositing'){
       const delivery=timberDelivery,amount=delivery?Math.min(delivery.amount,Math.max(0,game.logs-delivery.keepCarried)):0;
       if(amount){const result=delivery.transfer({...position},amount);if(result?.ok){stats.logsDeposited+=result.amount??amount;stats.deliveries++;}}
@@ -320,12 +363,16 @@ export function createPlayerBot(world,game,{config,getPlacements=()=>world.gamep
       if(!Number.isFinite(dt)||dt<=0)return;
       if(getRole()==='tps'){elapsed+=dt;state='tps';speed=0;stopped=true;planner=null;route=[];job=null;swingTime=0;return;}
       if(state==='tps'){stopped=false;state='thinking';cooldown=0;}
+      refresh();
+      // A finished infrastructure reserve is only temporarily finished. Train
+      // purchases and recruitment can spend it without changing the policy.
+      if(stopped&&(resourcesNeeded()||game.houses.length<policy.targetHouses||game.pendingMilestones.length)){stopped=false;state='thinking';cooldown=0;}
       if(stopped)return;planningSteps=coarseUpdates?1:Infinity;
       let left=coarseUpdates?dt:Math.min(dt,60);while(left>1e-8&&!stopped){const step=Math.min(left,coarseUpdates?.2:1/30);advance(step);left-=step;}
     },
     snapshot(){updateStatus();return{id:config.id,ownerId:game.ownerId,position:{...position},heading,speed,gait,swingTime,state,
       houseCount,logs:game.logs,level,stopped,elapsed,policy:{targetHouses:policy.targetHouses,logReserve:policy.logReserve,allowChop:policy.allowChop,paused:policy.paused},stats:{...stats},
-      target:job?.kind==='tree'?{kind:'tree',id:settlementTreeId(job.tree),x:job.tree.x,z:job.tree.z}:job?.site?{kind:job.kind==='depot'?'depot':'house',...job.site}:null};},
+      target:job?.kind==='tree'||job?.kind==='ore'?{kind:job.kind,id:job.kind==='ore'?job.tree.id:settlementTreeId(job.tree),x:job.tree.x,z:job.tree.z}:job?.site?{kind:job.kind==='depot'?'depot':'house',...job.site}:null};},
     readPosition(target={}){target.x=position.x;target.y=position.y;target.z=position.z;return target;},
     get position(){return{...position};},get state(){return state;},get stopped(){return stopped;},get deliveringTimber(){return Boolean(timberDelivery);},get stats(){return{...stats};},
   };

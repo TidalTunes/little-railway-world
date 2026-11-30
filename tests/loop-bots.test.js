@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createEconomicBots} from '../src/economic-bots.js';
 import {createLoopBots,loopBotRouteOptions} from '../src/loop-bots.js';
+import {createAlignment} from '../src/alignments.js';
 
-function fixture({resources=40,gold=50,houses=6,cost=4,planRoute,match=false,getRole,loops=[{id:'loop',cost:20,length:50,cityIds:['own','farm'],departureGold:1}]}={}){
+function fixture({resources=40,gold=50,houses=6,cost=4,planRoute,match=false,getRole,areAllied,military=false,loops=[{id:'loop',cost:20,length:50,cityIds:['own','farm'],departureGold:1}]}={}){
   const city={id:'own',ownerId:'blue',x:0,z:0,level:Math.floor(houses/3),houseCount:houses},farm={id:'farm',ownerId:'gray',x:65,z:0,level:2,houseCount:6};
   const game={ownerId:'blue',gold,logs:resources,cities:houses>=3?[city]:[],houses:Array(houses).fill({}),resourcesAt(){return {resources:this.logs,gold:this.gold};},spendResources(amount){if(this.resourcesAt().resources<amount)return {ok:false};this.logs-=amount;return {ok:true};}};
   const policies=[],bot={game,config:{id:'blue-bot'},setPolicy:policy=>policies.push(policy)};
@@ -21,7 +22,7 @@ function fixture({resources=40,gold=50,houses=6,cost=4,planRoute,match=false,get
       const loop=loops.find(route=>route.id===loopId);assert.ok(loop);assert.ok(game.gold>=loop.departureGold,'the bot must fund a real departure before buying');
       if(!game.spendResources(loop.cost).ok)return {ok:false};game.gold-=loop.departureGold;trains.push({id:'train',ownerId,loopId});return {ok:true};},
   };
-  const coordinator=createEconomicBots({gameplay:{economy:'loops',...(match?{match:{}}:{})}},{session:{playerRole:getRole},bots:[bot],railways,economy,planRoute,onRailBuild:result=>callbacks.push(result)});
+  const coordinator=createEconomicBots({gameplay:{economy:'loops',...(military?{military:{enabled:true}}:{}),...(match?{match:{}}:{})}},{session:{playerRole:getRole,areAllied},bots:[bot],railways,economy,planRoute,onRailBuild:result=>callbacks.push(result)});
   return {coordinator,game,city,policies,railways,economy,calls,connections,trains,callbacks};
 }
 
@@ -29,7 +30,7 @@ test('loop bots grow a station, pay for both directed connections, buy a train, 
   const f=fixture();f.coordinator.update(1);assert.deepEqual(f.connections,[{from:'own',to:'farm'}]);
   f.coordinator.update(3);assert.deepEqual(f.connections,[{from:'own',to:'farm'},{from:'farm',to:'own'}]);
   assert.equal(f.game.logs,32);f.coordinator.update(3);assert.equal(f.game.logs,12);assert.equal(f.game.gold,49);assert.equal(f.trains.length,1);
-  f.coordinator.update(3);assert.equal(f.policies.at(-1).targetHouses,15);assert.equal(f.coordinator.snapshot()[0].state,'growing');
+  f.coordinator.update(3);assert.equal(f.policies.at(-1).targetHouses,6);assert.equal(f.coordinator.snapshot()[0].state,'mustering');
   assert.equal(f.callbacks.length,2);assert.equal(f.coordinator.stats.trains,1);assert.equal(f.game.logs,12);
 });
 
@@ -88,7 +89,7 @@ test('a blocked return is reshaped on later decisions before spending on unrelat
 test('an impossible return exhausts its bounded candidates then cools down without draining the wallet',()=>{
   const f=fixture();f.coordinator.update(1);const resources=f.game.logs;
   f.railways.preview=()=>({siteValid:false,code:'route-blocked',waypointCount:1,handles:[{x:25,z:0},{x:0,z:0}]});
-  for(let i=0;i<31;i++){const before=f.coordinator.stats.previews;f.coordinator.update(3);assert.equal(f.coordinator.stats.previews-before,1);}
+  for(let i=0;i<31;i++){const before=f.coordinator.stats.previews;f.coordinator.update(9);assert.equal(f.coordinator.stats.previews-before,1);}
   const count=f.coordinator.stats.previews;f.coordinator.update(3);assert.equal(f.coordinator.stats.previews,count);assert.equal(f.connections.length,1);assert.equal(f.game.logs,resources);f.coordinator.dispose();
 });
 
@@ -98,7 +99,7 @@ test('resource savings unlock a complete loop and train while the opening Gold f
   f.game.logs++;f.coordinator.update(30);assert.equal(f.connections.length,1);
   f.coordinator.update(3);f.coordinator.update(3);
   assert.equal(f.trains.length,1);assert.equal(f.game.logs,0);assert.equal(f.game.gold,49);
-  f.coordinator.update(3);assert.equal(f.policies.at(-1).targetHouses,15);
+  f.coordinator.update(3);assert.equal(f.policies.at(-1).targetHouses,6);
 });
 
 test('worker completion checks current spendable Resources and preserves the return plus train reserve',async()=>{
@@ -152,7 +153,7 @@ test('TPS role changes discard an in-flight rail plan and prevent subsequent rou
 });
 
 test('large matches never validate multiple impossible route candidates in the same decision',()=>{
-  const f=fixture({match:true});f.railways.snapshot=()=>({connections:[],cities:[f.city,...Array.from({length:143},(_,index)=>({id:`farm-${index}`,ownerId:'gray',x:20+index*.1,z:10,level:2}))]});
+  const f=fixture({match:true});f.railways.snapshot=()=>({connections:[],cities:[f.city,...Array.from({length:143},(_,index)=>({id:`farm-${index}`,ownerId:'gray',neutral:true,x:20+index*.1,z:10,level:2}))]});
   f.railways.preview=()=>({siteValid:false,code:'station-blocked'});
   for(let i=0;i<20;i++){const before=f.coordinator.stats.previews;f.coordinator.update(3);assert.ok(f.coordinator.stats.previews-before<=1);}
   assert.equal(f.connections.length,0);assert.ok(f.coordinator.stats.previews>1,'the budget is fair to later candidates rather than retrying one forever');
@@ -190,4 +191,206 @@ test('small match rosters keep their existing per-frame decision behavior',()=>{
   const f=rosterFixture({count:24});f.coordinator.update(3);
   for(let frame=0;frame<5;frame++)f.coordinator.update(.001);
   assert.equal(f.previews.length,6);f.coordinator.dispose();
+});
+
+
+test('founders actively gather a complete railway budget instead of idling at six homes',()=>{
+  const f=fixture({resources:0});f.coordinator.update(1);
+  assert.deepEqual(f.policies.at(-1),{targetHouses:6,logReserve:28});
+  const policy=f.coordinator.strategy('blue');
+  assert.equal(policy.resourceReserve,28);assert.equal(policy.foodReserve,0);assert.equal(policy.state,'saving');
+  assert.equal(f.coordinator.strategy('unknown'),null);assert.equal(f.connections.length,0);
+  f.coordinator.dispose();
+});
+
+test('an incoming allied leg is closed immediately with only the missing-leg and engine budget',()=>{
+  const f=fixture({resources:24,match:true,areAllied:(a,b)=>a==='blue'&&b==='gray'});
+  f.connections.push({from:'farm',to:'own'});f.coordinator.update(1);
+  assert.deepEqual(f.connections,[{from:'farm',to:'own'},{from:'own',to:'farm'}]);
+  assert.equal(f.game.logs,20);f.coordinator.update(3);assert.equal(f.trains.length,1);assert.equal(f.game.logs,0);
+  f.coordinator.dispose();
+});
+
+test('unrelated railway revisions do not restart the bounded detour search',()=>{
+  const f=fixture({match:true}),attempts=[];
+  f.railways.preview=(from,to,options)=>{attempts.push(options.waypoints?.[0]?.z??0);return {siteValid:false,code:'route-blocked',waypointCount:1,handles:[{x:0,z:0},{x:65,z:0}]};};
+  for(let i=0;i<5;i++){f.railways.revision++;f.coordinator.update(9);}
+  assert.deepEqual(attempts,[0,28,-28,44,-44]);assert.equal(f.game.logs,40);
+  f.coordinator.dispose();
+});
+
+test('a food train does not stop allied railway expansion or reciprocal resource trains',()=>{
+  const loops=[{id:'food-loop',cost:20,length:100,cityIds:['own','farm'],departureGold:1},
+    {id:'ally-loop',cost:20,length:70,cityIds:['own','ally'],departureGold:1}];
+  const f=fixture({resources:100,houses:12,match:true,areAllied:(a,b)=>a==='blue'&&b==='green',loops});
+  const ally={id:'ally',ownerId:'green',x:40,z:0,level:2,houseCount:6};
+  f.railways.snapshot=()=>({connections:f.connections,cities:[f.city,{id:'farm',ownerId:'gray',x:65,z:0,level:2},ally]});
+  f.connections.push({from:'own',to:'farm'},{from:'farm',to:'own'});
+  f.coordinator.update(1);assert.equal(f.trains[0].loopId,'food-loop');
+  f.coordinator.update(3);assert.equal(f.trains.length,2);assert.equal(f.trains[1].loopId,'ally-loop');
+  assert.equal(f.game.logs,60);assert.equal(f.coordinator.strategy('blue').hasFoodRoute,true);
+  f.coordinator.update(3);assert.equal(f.coordinator.strategy('blue').hasAlliedRoute,true);
+  f.coordinator.dispose();
+});
+
+test('a first food train is followed by a paid allied connection instead of permanent one-train idling',()=>{
+  const f=fixture({resources:60,match:true,areAllied:(a,b)=>a==='blue'&&b==='green'});
+  const ally={id:'ally',ownerId:'green',x:40,z:0,level:2,houseCount:6};
+  f.railways.snapshot=()=>({connections:f.connections,cities:[f.city,{id:'farm',ownerId:'gray',x:65,z:0,level:2},ally]});
+  f.connections.push({from:'own',to:'farm'},{from:'farm',to:'own'});
+  f.trains.push({ownerId:'blue',id:'existing',loopId:'loop',cars:[{cityId:'own'},{cityId:'farm'}]});
+  f.coordinator.update(1);
+  assert.deepEqual(f.connections.at(-1),{from:'own',to:'ally'});assert.equal(f.game.logs,56);
+  assert.equal(f.coordinator.strategy('blue').hasFoodRoute,true);assert.equal(f.coordinator.strategy('blue').hasAlliedRoute,false);
+  f.coordinator.dispose();
+});
+
+test("worker planning does not freeze another rival's city growth policy",()=>{
+  const a=fixture();let resolve;
+  const first={config:{id:'first'},game:{ownerId:'one',houses:Array(6).fill({}),cities:[{id:'one-city',ownerId:'one',x:0,z:0,level:2}],logs:100},setPolicy(){}};
+  const policies=[],second={config:{id:'second'},game:{ownerId:'two',houses:Array(3).fill({}),cities:[{id:'two-city',ownerId:'two',x:10,z:0,level:1}],logs:20},setPolicy:policy=>policies.push(policy)};
+  const coordinator=createLoopBots({gameplay:{economy:'loops'}},{session:{},bots:[first,second],railways:a.railways,economy:{trains:[],resourcesAt:()=>({resources:100,gold:50}),city:()=>({resource:'food',loops:[]})},planRoute:()=>new Promise(done=>resolve=done)});
+  coordinator.update(1);assert.equal(coordinator.planning,true);const before=policies.length;
+  coordinator.update(1);assert.ok(policies.length>before);assert.equal(policies.at(-1).targetHouses,6);
+  coordinator.dispose();a.coordinator.dispose();resolve({stale:true});
+});
+
+
+test('housing advances in three-home bursts with food left for an army between milestones',()=>{
+  const f=fixture({resources:100});f.connections.push({from:'own',to:'farm'},{from:'farm',to:'own'});
+  f.coordinator.update(1);assert.equal(f.trains.length,1);
+  assert.equal(f.policies.at(-1).targetHouses,6);assert.equal(f.coordinator.strategy('blue').foodReserve,0);
+  f.coordinator.update(46);assert.equal(f.policies.at(-1).targetHouses,9);assert.equal(f.coordinator.strategy('blue').foodReserve,2);
+  f.game.houses=Array(9).fill({});f.city.houseCount=9;f.city.level=3;f.coordinator.update(3);
+  assert.equal(f.policies.at(-1).targetHouses,9);assert.equal(f.coordinator.strategy('blue').phase,'muster');assert.equal(f.coordinator.strategy('blue').foodReserve,0);
+  f.coordinator.update(60);assert.equal(f.policies.at(-1).targetHouses,9);
+  f.coordinator.update(16);assert.equal(f.policies.at(-1).targetHouses,12);assert.equal(f.coordinator.strategy('blue').phase,'growth');
+  f.coordinator.dispose();
+});
+
+test('exhausted partial loops cool down while the bot tries a different useful partner',()=>{
+  const f=fixture({resources:100});const original=f.railways.snapshot;
+  f.railways.snapshot=()=>({...original(),cities:[...original().cities,{id:'other',ownerId:'green',x:40,z:40,level:2}]});
+  f.connections.push({from:'own',to:'farm'});
+  f.railways.preview=(from,to)=>from==='farm'?{siteValid:false,code:'route-blocked'}:{siteValid:true,cost:4};
+  for(let i=0;i<31;i++)f.coordinator.update(3);
+  f.coordinator.update(3);assert.ok(f.connections.some(link=>link.from==='own'&&link.to==='other'));
+  f.coordinator.dispose();
+});
+
+
+test('an occupied station throat branches from its existing directed approach before trying large detours',()=>{
+  const f=fixture({resources:100,match:true,areAllied:(a,b)=>a==='blue'&&b==='green'});
+  const ally={id:'ally',ownerId:'green',x:40,z:40,level:2,houseCount:6};
+  const alignment=createAlignment({x:0,z:0,heading:0},{x:65,z:0,heading:0});
+  f.connections.push({from:'own',to:'farm',lineId:'outbound'},{from:'farm',to:'own'});
+  f.trains.push({ownerId:'blue',id:'existing',cars:[{cityId:'own'},{cityId:'farm'}]});
+  f.railways.snapshot=()=>({connections:f.connections,cities:[f.city,{id:'farm',ownerId:'gray',x:65,z:0,level:2},ally],lines:[{id:'outbound',alignment,length:alignment.length}]});
+  const attempts=[];f.railways.preview=(from,to,options)=>{attempts.push(options);return options.attachments?{siteValid:true,cost:4}:{siteValid:false,code:'route-blocked'};};
+  f.coordinator.update(1);assert.equal(f.connections.length,2);f.coordinator.update(3);
+  assert.equal(f.connections.length,3);assert.deepEqual(f.connections.at(-1),{from:'own',to:'ally'});
+  assert.equal(attempts[1].attachments.from.kind,'track');assert.equal(attempts[1].attachments.from.lineId,'outbound');assert.equal(attempts[1].attachments.from.direction,1);
+  assert.equal(attempts[1].waypoints,undefined,'the planner can draw the direct curve between real switch sites');
+  f.coordinator.dispose();
+});
+
+
+test('military musters wait for a real recruit and gather above the protected wallet reserve',()=>{
+  const f=fixture({resources:100,military:true,gold:10});f.connections.push({from:'own',to:'farm'},{from:'farm',to:'own'});
+  f.coordinator.update(1);f.coordinator.update(60);f.coordinator.update(60);
+  assert.equal(f.coordinator.strategy('blue').phase,'muster');assert.equal(f.policies.at(-1).targetHouses,6);
+  assert.equal(f.coordinator.strategy('blue').foodReserve,0);assert.equal(f.coordinator.strategy('blue').resourceReserve,8);
+  assert.equal(f.policies.at(-1).logReserve,23,'the founder earns troop resources even during night');
+  f.coordinator.recordRecruitment('blue','soldier');f.coordinator.update(3);
+  assert.equal(f.policies.at(-1).targetHouses,9);assert.equal(f.coordinator.strategy('blue').phase,'growth');
+  assert.equal(f.coordinator.strategy('blue').foodReserve,2);
+  f.coordinator.dispose();
+});
+
+test('a station-level military town can buy a second food train before it can grow to twelve homes',()=>{
+  const f=fixture({resources:100,military:true});f.connections.push({from:'own',to:'farm'},{from:'farm',to:'own'});
+  f.coordinator.update(1);f.coordinator.update(3);assert.equal(f.trains.length,2);
+  f.coordinator.update(3);assert.equal(f.trains.length,2,'two food services leave room for allied material trade');
+  f.coordinator.dispose();
+});
+
+test('fully validated blocked candidates advance without a long retry penalty',()=>{
+  const f=fixture();const options=[];
+  f.railways.evaluate=(from,to,option)=>{options.push(option);return options.length<3?{siteValid:false,code:'route-blocked'}:{siteValid:true,cost:4};};
+  f.coordinator.update(1);f.coordinator.update(3);f.coordinator.update(3);
+  assert.equal(options.length,3);assert.equal(f.connections.length,1);assert.equal(options[0].waypoints,undefined);
+  assert.notDeepEqual(options[1].waypoints,options[2].waypoints);
+  f.coordinator.dispose();
+});
+
+test('mature strategy decisions reuse unchanged railway geometry snapshots',()=>{
+  const f=fixture({gold:0,houses:15});let reads=0;const snapshot=f.railways.snapshot;
+  f.railways.snapshot=()=>{reads++;return snapshot();};f.connections.push({from:'own',to:'farm'},{from:'farm',to:'own'});
+  for(let i=0;i<10;i++)f.coordinator.update(3);assert.equal(reads,1);
+  f.railways.revision++;f.coordinator.update(3);assert.equal(reads,2);
+  f.coordinator.dispose();
+});
+
+test('a new incoming approach is tried on the next decision even while old detours are cooling down',()=>{
+  const f=fixture({resources:100,match:true}),lines=[],snapshot=f.railways.snapshot,attempts=[];
+  f.railways.snapshot=()=>({...snapshot(),lines});
+  f.railways.preview=(from,to,options)=>{attempts.push(options);return options.attachments?.to?{siteValid:true,cost:4}:{siteValid:false,code:'route-blocked',waypointCount:1,handles:[{x:0,z:0},{x:65,z:0}]};};
+  f.coordinator.update(1);f.coordinator.update(3);f.coordinator.update(3);
+  assert.equal(attempts.length,3);assert.equal(f.connections.length,0);
+  const alignment=createAlignment({x:65,z:-65,heading:Math.PI/2},{x:65,z:0,heading:Math.PI/2});
+  lines.push({id:'new-approach',alignment,length:alignment.length});f.connections.push({from:'ally',to:'farm',lineId:'new-approach'});f.railways.revision++;
+  f.coordinator.update(3);assert.equal(attempts.length,4,'a relevant new approach bypasses the old nine-second geometry cooldown');
+  assert.equal(attempts[3].attachments.to.lineId,'new-approach');assert.equal(attempts[3].attachments.to.direction,1);
+  assert.deepEqual(f.connections.at(-1),{from:'own',to:'farm'});assert.equal(f.game.logs,96);
+  f.coordinator.dispose();
+});
+
+test('new switch candidates do not restart the original detour progress',()=>{
+  const f=fixture({resources:100,match:true}),lines=[],snapshot=f.railways.snapshot,attempts=[];
+  f.railways.snapshot=()=>({...snapshot(),lines});
+  f.railways.preview=(from,to,options)=>{attempts.push(options);return {siteValid:false,code:'route-blocked',waypointCount:1,handles:[{x:0,z:0},{x:65,z:0}]};};
+  f.coordinator.update(1);f.coordinator.update(3);f.coordinator.update(3);
+  const alignment=createAlignment({x:65,z:-65,heading:Math.PI/2},{x:65,z:0,heading:Math.PI/2});
+  lines.push({id:'new-approach',alignment,length:alignment.length});f.connections.push({from:'ally',to:'farm',lineId:'new-approach'});f.railways.revision++;
+  for(let i=0;i<7;i++)f.coordinator.update(9);
+  assert.equal(attempts.length,10);assert.ok(attempts.slice(3,9).every(option=>option.attachments?.to?.lineId==='new-approach'));
+  assert.equal(attempts[9].attachments,undefined);assert.equal(attempts[9].waypoints[0].z,44,'the fourth original candidate follows the bounded new switch queue');
+  f.coordinator.dispose();
+});
+
+test('allied towns close three-city food circuits in either direction with just the missing-edge budget',()=>{
+  for(const incoming of [false,true]){
+    const f=fixture({resources:24,match:true,loops:[],areAllied:(a,b)=>a==='blue'&&b==='green'});
+    const ally={id:'ally',ownerId:'green',x:80,z:15,level:2},snapshot=f.railways.snapshot;
+    f.railways.snapshot=()=>({...snapshot(),cities:[...snapshot().cities,ally]});
+    f.connections.push(...(incoming?[{from:'own',to:'farm'},{from:'farm',to:'ally'}]:[{from:'ally',to:'farm'},{from:'farm',to:'own'}]));
+    f.coordinator.update(1);
+    assert.deepEqual(f.connections.at(-1),incoming?{from:'ally',to:'own'}:{from:'own',to:'ally'},'complete the shared food circuit instead of struggling to build a separate food return');
+    assert.equal(f.game.logs,20,'the existing directed path already paid for the return');
+    assert.equal(f.coordinator.stats.previews,1);assert.equal(f.coordinator.stats.validations,1);f.coordinator.dispose();
+  }
+});
+
+test('a food return through an enemy city cannot entice an allied closing edge',()=>{
+  const f=fixture({resources:24,match:true,loops:[],areAllied:(a,b)=>a==='blue'&&b==='green'}),snapshot=f.railways.snapshot;
+  const ally={id:'ally',ownerId:'green',x:80,z:15,level:2},enemy={id:'enemy',ownerId:'red',x:40,z:15,level:2};
+  f.railways.snapshot=()=>({...snapshot(),cities:[...snapshot().cities,ally,enemy]});
+  f.connections.push({from:'own',to:'farm'},{from:'farm',to:'enemy'},{from:'enemy',to:'ally'});
+  f.coordinator.update(1);assert.deepEqual(f.connections.at(-1),{from:'farm',to:'own'});f.coordinator.dispose();
+});
+
+test('an allied resource train preserves food for the first useful food route',()=>{
+  const f=fixture({resources:0,match:true,loops:[]});
+  f.trains.push({id:'allied-train',ownerId:'blue',cars:[{cityId:'own'},{cityId:'ally'}]});
+  f.coordinator.update(1);assert.equal(f.coordinator.strategy('blue').hasFoodRoute,false);
+  assert.equal(f.coordinator.strategy('blue').targetHouses,6);f.coordinator.dispose();
+});
+
+test('captured houses above the founder cap cannot crash freeze or saving policies',()=>{
+  const f=fixture({houses:77,resources:24,match:true});f.city.level=2;
+  f.coordinator.update(1);
+  assert.equal(f.coordinator.snapshot()[0].state,'saving');assert.equal(f.coordinator.strategy('blue').targetHouses,64);
+  assert.equal(f.policies.at(-1).targetHouses,64);
+  assert.ok(f.policies.every(policy=>policy.targetHouses===undefined||policy.targetHouses>=1&&policy.targetHouses<=64));
+  f.coordinator.dispose();
 });
