@@ -4,10 +4,10 @@ import {createMilitarySimulation,MILITARY_RULES,getMilitarySpawnZone} from '../s
 import {createMilitaryNavigation} from '../src/military-navigation.js';
 import {MILITARY_MOTION,MILITARY_WEAPONS,ARTILLERY_BALLISTICS,militaryAngle,getMilitaryMuzzle,getMilitaryForward} from '../src/military-kinematics.js';
 
-function wallet(resources=100,food=100){return{logs:resources,food,spendResources(n){if(this.logs<n)return{ok:false};this.logs-=n;return{ok:true};},spendFood(n){if(this.food<n)return{ok:false};this.food-=n;return{ok:true};},addLogs(n){this.logs+=n;return{ok:true};}};}
+function wallet(resources=500,food=100){return{logs:resources,food,spendResources(n){if(this.logs<n)return{ok:false};this.logs-=n;return{ok:true};},spendFood(n){if(this.food<n)return{ok:false};this.food-=n;return{ok:true};},addLogs(n){this.logs+=n;return{ok:true};}};}
 function fixture(options={}){
   const cities=options.cities??[{id:'a',ownerId:'teal',x:-25,z:0,radius:4,level:5},{id:'b',ownerId:'coral',x:25,z:0,radius:4,level:5}];
-  const accounts=new Map(cities.map(c=>[c.ownerId,wallet(options.resources??500,options.food??100)])),placements=options.placements??[];
+  const accounts=new Map(cities.map(c=>[c.ownerId,wallet(options.resources??2500,options.food??100)])),placements=options.placements??[];
   const ground=options.surfaceAt??((x,z)=>({type:Math.abs(x)>200||Math.abs(z)>200?'outside':'ground',height:0}));
   const world={seed:'combat-test',players:[]},simulation=createMilitarySimulation(world,{getCities:()=>cities,getPlacements:()=>placements,getAccount:id=>accounts.get(id),surfaceAt:ground,botOwners:options.botOwners??[],seed:options.seed??'combat-test'});
   return{simulation,accounts,cities,placements,ground,world};
@@ -21,15 +21,24 @@ test('all unit purchases debit exact costs and spawn in a clear annulus without 
     const result=f.simulation.buy('teal',kind);assert.equal(result.ok,true);const u=result.unit,d=Math.hypot(u.x-zone.x,u.z-zone.z);
     assert.ok(d>zone.innerRadius+u.radius);assert.ok(d<zone.outerRadius-u.radius);assert.equal(u.y,kind==='helicopter'?5:0);assert.equal(u.hp,MILITARY_RULES[kind].health);
   }
-  assert.equal(f.accounts.get('teal').logs,305);assert.equal(f.accounts.get('teal').food,62);assert.equal(f.simulation.membershipRevision,4);
+  assert.equal(f.accounts.get('teal').logs,1525);assert.equal(f.accounts.get('teal').food,97);assert.equal(f.simulation.membershipRevision,4);
   for(const a of f.simulation.units)for(const b of f.simulation.units)if(a!==b&&(a.kind==='helicopter')===(b.kind==='helicopter'))assert.ok(Math.hypot(a.x-b.x,a.z-b.z)>a.radius+b.radius);
 });
 
 test('invalid purchases, blocked spawn, or a rejected second debit do not spend resources',()=>{
   const f=fixture();assert.equal(f.simulation.buy('teal','boat').ok,false);assert.equal(f.simulation.buy('missing','tank').ok,false);
-  f.accounts.get('teal').food=0;assert.equal(f.simulation.buy('teal','soldier').ok,false);assert.equal(f.accounts.get('teal').logs,500);
-  f.accounts.get('teal').food=3;f.accounts.get('teal').spendFood=()=>({ok:false});assert.equal(f.simulation.buy('teal','soldier').ok,false);assert.equal(f.accounts.get('teal').logs,500);
-  const blocked=fixture({surfaceAt:()=>({type:'water',height:-1})});assert.equal(blocked.simulation.buy('teal','tank').code,'spawn-blocked');assert.equal(blocked.accounts.get('teal').logs,500);
+  f.accounts.get('teal').food=0;assert.equal(f.simulation.buy('teal','soldier').ok,false);assert.equal(f.accounts.get('teal').logs,2500);
+  f.accounts.get('teal').food=3;f.accounts.get('teal').spendFood=()=>({ok:false});assert.equal(f.simulation.buy('teal','soldier').ok,false);assert.equal(f.accounts.get('teal').logs,2500);
+  const blocked=fixture({surfaceAt:()=>({type:'water',height:-1})});assert.equal(blocked.simulation.buy('teal','tank').code,'spawn-blocked');assert.equal(blocked.accounts.get('teal').logs,2500);
+});
+
+test('vehicles spend only Resources and can be recruited with no Food or Gold',()=>{
+  const f=fixture({resources:950,food:0}),account=f.accounts.get('teal');account.gold=0;
+  account.spendFood=()=>{assert.fail('a resource-only purchase must not debit Food');};
+  for(const [kind,resources]of [['helicopter',250],['tank',300],['artillery',400]]){
+    const result=f.simulation.buy('teal',kind);assert.equal(result.ok,true);assert.deepEqual(result.cost,{resources,food:0});
+  }
+  assert.deepEqual([account.logs,account.food,account.gold],[0,0,0]);f.simulation.dispose();
 });
 
 test('movement obeys owner commands, navigates around buildings, and stops at destination',()=>{
@@ -70,12 +79,12 @@ test('fixed-step combat gives identical outcomes at different render frame rates
 
 test('bot armies stage, use mixed units, and retain a resource reserve',()=>{
   const f=fixture({botOwners:['coral']});advance(f.simulation,44);assert.ok(f.simulation.units.length>=4);assert.ok(f.simulation.units.every(u=>u.order===null));assert.ok(new Set(f.simulation.units.map(u=>u.kind)).size>=3);
-  advance(f.simulation,25);assert.ok(f.accounts.get('coral').logs>=45);assert.ok(f.simulation.stats.navigation.searches>0,'staged armies received and followed movement orders');
+  advance(f.simulation,25);assert.ok(f.accounts.get('coral').logs>=225);assert.ok(f.simulation.stats.navigation.searches>0,'staged armies received and followed movement orders');
 });
 
 test('target broad phase avoids all-pairs scans and bounded events are disposed cleanly',()=>{
   const cities=Array.from({length:4},(_,i)=>({id:`city${i}`,ownerId:['teal','coral','blue','ochre'][i],x:-300+i*200,z:0,radius:20,level:5}));
-  const f=fixture({cities,resources:500,food:500,surfaceAt:()=>({type:'ground',height:0})});for(const city of cities)for(let i=0;i<60;i++)assert.equal(f.simulation.buy(city.ownerId,'soldier').ok,true);
+  const f=fixture({cities,resources:2500,food:500,surfaceAt:()=>({type:'ground',height:0})});for(const city of cities)for(let i=0;i<60;i++)assert.equal(f.simulation.buy(city.ownerId,'soldier').ok,true);
   advance(f.simulation,2);assert.equal(f.simulation.units.length,240);assert.ok(f.simulation.stats.targetChecks<240*240*3);
   const revision=f.simulation.membershipRevision;f.simulation.update(20);assert.ok(f.simulation.stats.droppedTime>=19.5);assert.equal(f.simulation.membershipRevision,revision);
   f.simulation.dispose();f.simulation.dispose();assert.equal(f.simulation.units.length,0);assert.equal(f.simulation.stats.events,0);assert.equal(f.simulation.buy('teal','soldier').code,'disposed');
@@ -99,7 +108,7 @@ test('real island starter regions admit all unit types on dry safe terrain',asyn
   const world=generateWorld(createSettlementWorld({economy:'loops'}),{detail:'network'});prepareMilitaryScenery(world,generateWorldRegion);
   const session=createSettlementSession(world),games=[session.player,...session.bots.map(entry=>entry.game)],getPlacements=createMilitaryCollisionSource(world,{session});
   const cities=games.map(game=>({...game.houses[0],ownerId:game.ownerId,radius:4,level:5,id:`city:${game.ownerId}`}));
-  for(const game of games){game.addLogs(500);game.addFood(100);}
+  for(const game of games){game.addLogs(2500);game.addFood(100);}
   const sim=createMilitarySimulation(world,{getCities:()=>cities,getPlacements,getAccount:id=>games.find(g=>g.ownerId===id)});
   for(const city of cities)for(const kind of ['soldier','tank','artillery','helicopter'])assert.equal(sim.buy(city.ownerId,kind).ok,true,`${city.ownerId} ${kind} has a valid spawn`);
   assert.equal(sim.units.length,games.length*4);sim.dispose();
@@ -132,7 +141,7 @@ test('frontier rivals travel beyond their founding regions and all factions enga
   const [{createSettlementWorld},{generateWorld,generateWorldRegion},{prepareMilitaryScenery,createMilitaryCollisionSource},{createSettlementSession}]=await Promise.all([import('../src/settlement-world.js'),import('../src/world-model.js'),import('../src/military-scenery.js'),import('../src/settlement-session.js')]);
   const world=generateWorld(createSettlementWorld(),{detail:'network'});prepareMilitaryScenery(world,generateWorldRegion);const session=createSettlementSession(world),games=[session.player,...session.bots.map(entry=>entry.game)];
   const getPlacements=createMilitaryCollisionSource(world,{session}),cities=games.map(game=>({...game.houses[0],id:`city:${game.ownerId}`,ownerId:game.ownerId,radius:3,level:5}));
-  for(const game of games){game.addLogs(500);game.addFood(100);}
+  for(const game of games){game.addLogs(2500);game.addFood(100);}
   const sim=createMilitarySimulation(world,{getCities:()=>cities,getPlacements,getAccount:id=>games.find(game=>game.ownerId===id),botOwners:session.bots.map(entry=>entry.game.ownerId)});
   for(const kind of ['tank','artillery','helicopter','soldier','soldier','soldier'])assert.equal(sim.buy(session.player.ownerId,kind).ok,true);
   const firingOwners=new Set(),goldZone=getMilitarySpawnZone(cities.find(city=>city.ownerId==='gold'));let goldGroundLeftRegion=false;

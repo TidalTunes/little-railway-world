@@ -33,7 +33,7 @@ function fixture(angles){
   const owners=['teal','coral'],routes=angles.map((angle,i)=>stadium(owners[i],angle));
   const cities=routes.map((route,i)=>({id:`${owners[i]}:home`,ownerId:owners[i],...route.home,level:2,houseCount:6}));
   const farms=routes.map((route,i)=>({id:`${owners[i]}:farm`,ownerId:'gray',...route.farm,level:2,houseCount:6,foodStock:30}));
-  const games=cities.map(city=>({ownerId:city.ownerId,logs:240,food:RULES.startFood,gold:RULES.startGold,population:6,cities:[city],
+  const games=cities.map(city=>({ownerId:city.ownerId,logs:RULES.trainBase*12,food:RULES.startFood,gold:RULES.startGold,population:6,cities:[city],
     spendLogs(amount){if(this.logs<amount)return {ok:false};this.logs-=amount;return {ok:true};},addLogs(amount){this.logs+=amount;return {ok:true};},
     spendFood(amount){if(this.food<amount)return {ok:false};this.food-=amount;return {ok:true};},addFood(amount){this.food+=amount;return {ok:true};},
     spendGold(amount){if(this.gold<amount)return {ok:false};this.gold-=amount;return {ok:true};},creditGold(amount){this.gold+=amount;return {ok:true};}}));
@@ -47,7 +47,7 @@ function fixture(angles){
   const session={player:games[0],bots:games.slice(1).map(game=>({game})),revision:0};
   const railways={revision:1,snapshot:()=>data};
   const economy=createSettlementEconomy(world,{session,railways});
-  const initial={resources:games.length*240,food:games.length*RULES.startFood+farms.reduce((sum,farm)=>sum+farm.foodStock,0),gold:games.length*RULES.startGold};
+  const initial={resources:games.length*RULES.trainBase*12,food:games.length*RULES.startFood+farms.reduce((sum,farm)=>sum+farm.foodStock,0),gold:games.length*RULES.startGold};
   function buy(count){
     for(let n=0;n<count;n++)for(const city of cities){const loop=economy.loops(city.id)[0];assert.ok(economy.buyTrain(city.id,loop.id,city.ownerId).ok);}
   }
@@ -79,7 +79,7 @@ function assertConserved(economy,initial){
   const escrow=trains.reduce((sum,train)=>sum+train.escrowGold,0);
   assert.equal(owners.reduce((sum,owner)=>sum+owner.gold,0)+escrow,initial.gold,'all coins are in a wallet or reserved for a trip');
   assert.equal(stats.goldReserved-stats.goldPaid-stats.goldRefunded,escrow);
-  assert.equal(stats.goldPaid,(stats.withdrawn.resources+stats.withdrawn.food)/RULES.pickupStock*RULES.pickupGold);
+  assert.equal(stats.goldPaid,(stats.withdrawn.resources/RULES.resourcePickupStock+stats.withdrawn.food/RULES.pickupStock)*RULES.pickupGold);
   for(const resource of ['resources','food']){
     const aboard=trains.reduce((sum,train)=>sum+train.cargo[resource],0),wallets=owners.reduce((sum,owner)=>sum+owner[resource],0);
     const spent=stats.construction[resource]+(resource==='resources'?stats.trainSpent:0);

@@ -17,10 +17,10 @@ test('ore swings award exactly one shared construction resource without consumin
     const result=game.mine(ore,{player});assert.equal(result.ok,true);assert.equal(result.amount,1);
     assert.equal(result.resource,'resources');assert.equal(game.resourcesAt().resources,initial+i+1);game.updateHarvesting(RULES.miningSeconds);
   }
-  assert.deepEqual(game.constructionCost,{resources:8,food:2});
+  assert.deepEqual(game.constructionCost,{resources:40,food:2});
   assert.equal(game.population,1);assert.equal(game.spatialRevision,spatial);assert.equal(game.removedTreeIds.size,0);
   const built=game.build({x:5,z:0});assert.equal(built.ok,true);
-  assert.equal(game.resourcesAt().resources,initial);assert.equal(game.population,2);
+  assert.equal(game.resourcesAt().resources,initial+8-40);assert.equal(game.population,2);
 });
 
 test('mining rejects decoration, distant or cleared deposits, invalid positions and overflow atomically',()=>{
@@ -50,7 +50,7 @@ test('loop house payments spend both wallets and missing food never spends resou
   const rejected=game.build({x:5,z:0});assert.equal(rejected.code,'not-enough-food');assert.equal(rejected.siteValid,true);
   assert.deepEqual(game.snapshot(),before);
   game.addFood(1);assert.ok(game.build({x:5,z:0}).ok);
-  assert.equal(game.food,0);assert.equal(game.logs,32);assert.equal(game.population,2);
+  assert.equal(game.food,0);assert.equal(game.logs,160);assert.equal(game.population,2);
   for(const amount of [-1,NaN,Infinity,.5,Number.MAX_SAFE_INTEGER+1]){
     assert.equal(game.spendFood(amount).ok,false);assert.equal(game.addFood(amount).ok,false);
   }

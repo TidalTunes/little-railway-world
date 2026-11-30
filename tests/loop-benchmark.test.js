@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {runEconomyBenchmarks,simulateStrategy} from '../scripts/simulate-economy.mjs';
-import {LOOP_ECONOMY_RULES as RULES,loopTrainCost} from '../src/loop-economy-rules.js';
+import {LOOP_ECONOMY_RULES as RULES,loopTrainCost,loopPickupStock} from '../src/loop-economy-rules.js';
 
 function assertConserved(row,{openingGold=RULES.startGold}={}){
   const {trade,accounting}=row;
@@ -11,7 +11,7 @@ function assertConserved(row,{openingGold=RULES.startGold}={}){
   }
   assert.equal(accounting.gold.initial,openingGold+RULES.startGold);
   assert.equal(accounting.gold.wallets+accounting.gold.escrow,accounting.gold.initial,'coins only move between wallets and reserved train fares');
-  assert.equal(trade.paid,(trade.withdrawn.resources+trade.withdrawn.food)/RULES.pickupStock*RULES.pickupGold,'only successful finite pickups pay suppliers');
+  assert.equal(trade.paid,(trade.withdrawn.resources/loopPickupStock('resources')+trade.withdrawn.food/loopPickupStock('food'))*RULES.pickupGold,'only successful finite pickups pay suppliers');
   assert.equal(Object.values(trade.paymentByOwner).reduce((sum,amount)=>sum+amount,0),trade.paid);
   assert.equal(trade.reserved-trade.paid-trade.refunded,trade.escrowGold);
   assert.equal(trade.reserved,trade.departures*(row.cityCount-1)*RULES.pickupGold,'each departure reserves one fare per non-home destination');
@@ -33,9 +33,9 @@ test('physical circuit benchmarks account for finite stocks, supplier payments a
   const results=runEconomyBenchmarks({seconds:120});assert.equal(results.length,6);
   for(const row of results){
     assert.ok(row.laps>=1,`${row.scenario} ${row.strategy} completes its physical loop`);
-    assert.deepEqual(row.populationProduction,{resources:12,food:0},'six residents produce on both daytime minute ticks');
-    assert.equal(row.accounting.resources.produced,24);assert.equal(row.accounting.food.produced,12);
-    assert.equal(row.trainCost,loopTrainCost(row.cityCount));assert.equal(row.trainCost,20);
+    assert.deepEqual(row.populationProduction,{resources:120,food:0},'six residents produce on both daytime minute ticks');
+    assert.equal(row.accounting.resources.produced,240);assert.equal(row.accounting.food.produced,12);
+    assert.equal(row.trainCost,loopTrainCost(row.cityCount));assert.equal(row.trainCost,100);
     assertConserved(row);
     assert.ok(row.firstLap>row.length/RULES.speed,'acceleration and station pauses extend physical journey time');
     const stopAllowance=row.cityCount*(RULES.dwell+RULES.speed/RULES.acceleration+RULES.speed/RULES.deceleration)+2;
@@ -49,7 +49,7 @@ test('physical circuit benchmarks account for finite stocks, supplier payments a
 test('fifteen-minute comparisons retain distinct strategies, distance costs and nighttime stock trading',()=>{
   const results=runEconomyBenchmarks({seconds:900});
   for(const row of results){
-    assertConserved(row);assert.deepEqual(row.populationProduction,{resources:60,food:0});
+    assertConserved(row);assert.deepEqual(row.populationProduction,{resources:600,food:0});
     assert.deepEqual(row.timeline.map(point=>point.minute),[5,10,15]);
     assert.deepEqual(row.timeline[0].production,row.timeline[1].production,'night does not produce new goods');
     assert.ok(row.timeline[1].laps>row.timeline[0].laps,'trains continue trading existing stocks at night');
@@ -79,5 +79,5 @@ test('a depleted buyer coin reserve destroys the train after delivery while empt
   assert.equal(row.trade.paid,2);assert.equal(row.delivered.food,4);assert.equal(row.gold,0);
   assert.equal(row.trade.escrowGold,0);assert.equal(row.trainState,'destroyed');assert.equal(row.trainsLost,1);
   assert.equal(row.trade.departures,3,'a refunded empty lap does not consume the budget for a productive departure');
-  assert.equal(row.populationProduction.resources,30,'local production continues after the train is lost');
+  assert.equal(row.populationProduction.resources,300,'local production continues after the train is lost');
 });

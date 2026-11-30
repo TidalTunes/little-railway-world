@@ -24,7 +24,7 @@ export function createSettlementWorld({seed='first-settlement-v1',economy='loops
     players:[...DEFAULT_PLAYERS,FARM_VILLAGE_PLAYER].map(player=>structuredClone(player)),
     traffic:{trainCount:0,circuits:[]},
     gameplay:{version:economy==='loops'?3:2,economy,ownerId:'teal',starterHouse,spawn,guaranteedTrees,farmVillageCount:compact?3:6,playerBotCount:3,
-      ...(economy==='loops'&&military?{military:{enabled:true,startResources:100,startFood:100,startGold:100},startSeconds:300}:{}),
+      ...(economy==='loops'&&military?{military:{enabled:true,startResources:500,startFood:100,startGold:100},startSeconds:300}:{}),
       // These clear only the footprint of the authored home, spawn and trees.
       // They do not erase the surrounding forest to make a rectangular lot.
       reservations:[{x:starterHouse.x,z:starterHouse.z,radius:starterHouse.radius+.65},

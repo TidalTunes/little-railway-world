@@ -18,7 +18,7 @@ test('three connected allied homes draw once among distinct contributors and tra
   const winner=session.gameForOwner(event.winnerId),loser=session.gameForOwner(event.winnerId==='a'?'b':'a'),city=session.cities[0];
   assert.equal(winner.houses.length,3);assert.equal(loser.houses.length,0);assert.equal(loser.cities.length,0);assert.equal(city.name,`Captain ${event.winnerId.toUpperCase()}`);assert.equal(city.houseCount,3);
   for(const item of [...winner.houses,...winner.buildings,...winner.paths]){assert.equal(item.ownerId,winner.ownerId);assert.equal(item.cityId,city.id);}
-  assert.equal(session.player.logs,before[0]-8);assert.equal(session.bots[0].game.logs,before[1]);assert.equal(session.bots[1].game.logs,before[2]);
+  assert.equal(session.player.logs,before[0]-40);assert.equal(session.bots[0].game.logs,before[1]);assert.equal(session.bots[1].game.logs,before[2]);
   assert.equal(session.drainEvents().length,0);assert.equal(session.paths.length,winner.paths.length);assert.equal(new Set(session.buildings.map(item=>item.id)).size,session.buildings.length);
 });
 

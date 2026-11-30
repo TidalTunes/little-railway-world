@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {dayCycleAt} from './day-cycle.js';
 import {solarLightAt} from './solar-light.js';
+import {worldLampUniforms,worldLampFragment} from './world-lamp-field.js';
 
 // Shared uniforms keep every streamed cell and instanced carriage in sync.
 // Animation time can pause while the independent day/night calendar continues.
@@ -61,9 +62,18 @@ export function applySceneStyle(material,{kind=material.userData.sceneStyle??'as
     }
     if(!basic&&!['map','map-symbol','window','lamp'].includes(kind))
       finish+='outgoingLight = mix(outgoingLight, outgoingLight * vec3(0.66, 0.85, 1.24) + vec3(0.002, 0.005, 0.013), worldNight);';
+    if(!['map-symbol','window','lamp','water','surf'].includes(kind)){
+      Object.assign(shader.uniforms,worldLampUniforms);
+      shader.fragmentShader=worldLampFragment+'\n'+shader.fragmentShader;
+      // A world-wide diffuse bounce lights roads, ground, walls and characters;
+      // nearby real lamps add their direct surface shading on top. The map's
+      // exaggerated contour elevations are not physical building heights.
+      finish+=`if (worldNight > 0.001 && worldLampEnabled > 0.5)
+        outgoingLight += worldLampIrradiance(paintedPosition, ${kind==='map'?'0.0':'1.0'}) * (diffuseColor.rgb * 0.85 + vec3(0.06)) * worldNight;`;
+    }
     shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',finish+'\n#include <opaque_fragment>');
   };
-  material.customProgramCacheKey=()=>`${baseKey}|painted-world-v2:${kind}:${role}:${basic?'basic':'lit'}`;
+  material.customProgramCacheKey=()=>`${baseKey}|painted-world-v3:${kind}:${role}:${basic?'basic':'lit'}`;
   return material;
 }
 

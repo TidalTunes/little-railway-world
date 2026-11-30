@@ -1,7 +1,7 @@
 import {createDirectedRailNetwork} from './directed-rail-network.js';
 import {createCircuitConsist,TRAIN_CAR_SPACING} from './train-consist.js';
 import {createRailTraffic} from './rail-traffic.js';
-import {LOOP_ECONOMY_RULES,loopTrainCost} from './loop-economy-rules.js';
+import {LOOP_ECONOMY_RULES,loopTrainCost,loopProductionAmount,loopPickupAmount,loopPickupStock} from './loop-economy-rules.js';
 
 export const LOOP_ECONOMY=LOOP_ECONOMY_RULES;
 const GOODS=['resources','food'],EPS=1e-8,STEP=LOOP_ECONOMY.trafficStep;
@@ -140,7 +140,7 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
     // These are capped forecasts, never early credits. Competing requests share
     // the available per-city stock and each buyer's available/reserved money.
     const result=gains(),requests=[],demand=new Map(),budgets=new Map(),ownerDemand=new Map();
-    for(const source of production.values())if(source.ownerId===ownerId&&clock().daytime)result[source.resource]+=source.population;
+    for(const source of production.values())if(source.ownerId===ownerId&&clock().daytime)result[source.resource]+=loopProductionAmount(source.resource,source.population);
     for(const train of fleet)if(train.active&&['moving','dwell'].includes(train.state)){
       const frequency=60/circuitSeconds(train);
       budgets.set(train.ownerId,(budgets.get(train.ownerId)??balance(train.ownerId)?.gold??0)+train.escrow);
@@ -150,14 +150,15 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
     }
     for(const request of requests){
       request.frequency*=Math.min(1,(budgets.get(request.train.ownerId)??0)/Math.max(EPS,ownerDemand.get(request.train.ownerId)??0));
-      demand.set(request.car.cityId,(demand.get(request.car.cityId)??0)+request.frequency*LOOP_ECONOMY.pickupStock);
+      demand.set(request.car.cityId,(demand.get(request.car.cityId)??0)+request.frequency*loopPickupStock(cities.get(request.car.cityId).resource));
     }
     for(const {train,car,frequency}of requests){
       const city=cities.get(car.cityId),source=production.get(city.neutral?`village:${city.id}`:`owner:${city.ownerId}`);
-      const supply=cityStock(city)[city.resource]+(clock().daytime?source?.population??0:0);
+      const stockUnit=loopPickupStock(city.resource),available=cityStock(city)[city.resource]+(clock().daytime?loopProductionAmount(city.resource,source?.population??0):0);
+      const supply=Math.floor(available/stockUnit)*stockUnit;
       const amount=frequency*Math.min(1,supply/Math.max(EPS,demand.get(city.id)??0));
-      if(train.ownerId===ownerId){result[city.resource]+=amount*LOOP_ECONOMY.pickup;result.gold-=amount*LOOP_ECONOMY.pickupGold;}
-      if(city.ownerId===ownerId){result[city.resource]-=amount*LOOP_ECONOMY.pickupStock;result.gold+=amount*LOOP_ECONOMY.pickupGold;}
+      if(train.ownerId===ownerId){result[city.resource]+=amount*loopPickupAmount(city.resource);result.gold-=amount*LOOP_ECONOMY.pickupGold;}
+      if(city.ownerId===ownerId){result[city.resource]-=amount*loopPickupStock(city.resource);result.gold+=amount*LOOP_ECONOMY.pickupGold;}
     }
     return result;
   }
@@ -180,7 +181,7 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
     // The sunset boundary is the day's fifth payout, before night begins.
     const cycle=LOOP_ECONOMY.daySeconds+LOOP_ECONOMY.nightSeconds,daytime=((time-EPS)%cycle)<LOOP_ECONOMY.daySeconds;
     if(daytime)for(const source of production.values()){
-      const amount=source.population;
+      const amount=loopProductionAmount(source.resource,source.population);
       const village=source.resource==='food'?cities.get(source.cityId):null;
       if(!amount||!(village?creditCity(village,source.resource,amount):credit(source.ownerId,source.resource,amount)))continue;
       stats.produced[source.resource]+=amount;stats.productionEvents++;
@@ -202,7 +203,7 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
   function citySnapshot(city){
     syncNetwork();const loops=city.level>=2?network.loops(city.id).map(loopInfo):[];
     const population=production.get(city.neutral?`village:${city.id}`:`owner:${city.ownerId}`)?.population??0;
-    return {...city,stock:copy(cityStock(city)),foodStock:cityStock(city).food,resourceStock:cityStock(city).resources,population,productionRate:clock().daytime?population/60:0,rates:ratesFor(city.ownerId),loops,trainCost:loops[0]?.cost??null,hasStation:city.level>=2,
+    return {...city,stock:copy(cityStock(city)),foodStock:cityStock(city).food,resourceStock:cityStock(city).resources,population,productionRate:clock().daytime?loopProductionAmount(city.resource,population)/60:0,rates:ratesFor(city.ownerId),loops,trainCost:loops[0]?.cost??null,hasStation:city.level>=2,
       trains:[...trains.values()].filter(train=>train.homeCityId===city.id).length};
   }
   function buyTrain(cityId,loopId,ownerId){
@@ -239,18 +240,18 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
   function pickup(train,indices){
     for(const index of indices){
       const car=train.cars[index];if(car.cityId===train.homeCityId)continue;
-      const city=cities.get(car.cityId),fare=car.reservedGold;
-      const available=city&&cityStock(city)[city.resource]>=LOOP_ECONOMY.pickupStock;
+      const city=cities.get(car.cityId),fare=car.reservedGold,stockTaken=loopPickupStock(city?.resource);
+      const available=city&&cityStock(city)[city.resource]>=stockTaken;
       const canPay=city&&fare===LOOP_ECONOMY.pickupGold&&whole((balance(city.ownerId)?.gold??NaN)+fare);
-      if(!available||!canPay||!debitCity(city,city.resource,LOOP_ECONOMY.pickupStock)){
+      if(!available||!canPay||!debitCity(city,city.resource,stockTaken)){
         refund(train,car);stats.emptyVisits++;emit({type:'empty-station',trainId:train.id,ownerId:train.ownerId,cityId:car.cityId,...stationLocation(train,car)});continue;
       }
-      if(!credit(city.ownerId,'gold',fare)){creditCity(city,city.resource,LOOP_ECONOMY.pickupStock);refund(train,car);continue;}
+      if(!credit(city.ownerId,'gold',fare)){creditCity(city,city.resource,stockTaken);refund(train,car);continue;}
       train.escrow-=fare;car.reservedGold=0;stats.goldPaid+=fare;
-      car.resource=city.resource;car.amount=LOOP_ECONOMY.pickup;train.cargo[city.resource]+=car.amount;stats.pickups[city.resource]+=car.amount;
-      stats.withdrawn[city.resource]+=LOOP_ECONOMY.pickupStock;stats.minted[city.resource]+=car.amount-LOOP_ECONOMY.pickupStock;
+      car.resource=city.resource;car.amount=loopPickupAmount(city.resource);train.cargo[city.resource]+=car.amount;stats.pickups[city.resource]+=car.amount;
+      stats.withdrawn[city.resource]+=stockTaken;stats.minted[city.resource]+=car.amount-stockTaken;
       emit({type:'pickup',trainId:train.id,ownerId:train.ownerId,cityId:car.cityId,cityOwnerId:city.ownerId,resource:city.resource,
-        amount:car.amount,stockTaken:LOOP_ECONOMY.pickupStock,minted:car.amount-LOOP_ECONOMY.pickupStock,resources:gains(city.resource,car.amount),...stationLocation(train,car)});
+        amount:car.amount,stockTaken,minted:car.amount-stockTaken,resources:gains(city.resource,car.amount),...stationLocation(train,car)});
       emit({type:'station-payment',trainId:train.id,ownerId:city.ownerId,payerId:train.ownerId,cityId:car.cityId,resource:'gold',amount:fare,
         resources:gains('gold',fare),...stationLocation(train,car)});revision++;
     }
@@ -386,7 +387,7 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
     snapshot(){sync();syncNetwork();return {mode:'loops',time,clock:clock(),revision,stats:copy(stats),cities:[...cities.values()].map(citySnapshot),
       trains:[...trains.values()].map(trainSnapshot),owners:[...accounts].map(([ownerId,account])=>{
         const population=[...production.values()].filter(source=>source.ownerId===ownerId).reduce((sum,source)=>sum+source.population,0);
-        return {ownerId,...resourcesAt(ownerId),neutral:account.neutral,population,productionRate:clock().daytime?population/60:0};
+        return {ownerId,...resourcesAt(ownerId),neutral:account.neutral,population,productionRate:clock().daytime?loopProductionAmount(account.neutral?'food':'resources',population)/60:0};
       })};},
   };
 }

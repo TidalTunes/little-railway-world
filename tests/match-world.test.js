@@ -17,7 +17,7 @@ for(const [label,source,network,rules]of [['island',input,world,MATCH_RULES],['a
     assert.equal(match.players.length,count);assert.equal(match.teams.length,rules.teams);assert.equal(new Set(match.players.map(p=>p.id)).size,count);
     assert.equal(network.players.length,count+1,'neutral food villages have one separate shared owner');
     assert.equal(network.gameplay.playerBots.length,count-1);assert.equal(match.localPlayerId,'teal');
-    assert.deepEqual(network.gameplay.military,{enabled:true,startResources:40,startFood:12,startGold:50});assert.equal(network.gameplay.startSeconds,0);
+    assert.deepEqual(network.gameplay.military,{enabled:true,startResources:200,startFood:12,startGold:50});assert.equal(network.gameplay.startSeconds,0);
     assert.equal(network.cities.length,0);assert.equal(network.lines.length,0);assert.equal(network.traffic.trainCount,0);
     assert.deepEqual(normalizePlayers(source.players),network.players,'normalization preserves team identity');
     for(const team of match.teams){const players=match.players.filter(p=>p.teamId===team.id);assert.equal(players.length,rules.playersPerTeam);assert.deepEqual(team.playerIds,players.map(p=>p.id));for(const player of players){assert.equal(player.role,'hybrid');assert.deepEqual(network.players.find(p=>p.id===player.id).color,team.color);}}

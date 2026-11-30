@@ -6,6 +6,7 @@ import {playerColors} from '../src/player-palette.js';
 import {M} from '../src/palette.js';
 import {buildSteamLocomotive} from '../src/steam-locomotive.js';
 import {createLoopEconomy} from '../src/loop-economy.js';
+import {loopTrainCost} from '../src/loop-economy-rules.js';
 
 const world={players:[{id:'teal',color:{l:.60,c:.13,h:185}},{id:'coral',color:{l:.63,c:.14,h:24}}]};
 const train=(id=1,values={})=>({id:`freight-${id}`,ownerId:'teal',x:0,y:.42,z:0,angle:0,cargo:'timber',amount:6,active:true,...values});
@@ -207,7 +208,7 @@ test('finite-economy trains enter the rendered fleet only after admission and ho
   const circuit={id:'loop',length,cityIds:['home','farm'],stationIds:['home-platform','farm-platform'],
     stops:[{cityId:'home',stationId:'home-platform',distance:0},{cityId:'farm',stationId:'farm-platform',distance:length/2}],
     segments:[{lineId:'shared-track',start:0,end:length,offset:0,length}]};
-  const game={ownerId:'teal',logs:100,food:12,gold:50,cities:[home],
+  const game={ownerId:'teal',logs:2*loopTrainCost(2),food:12,gold:50,cities:[home],
     spendLogs(amount){if(this.logs<amount)return {ok:false};this.logs-=amount;return {ok:true};},
     addLogs(amount){this.logs+=amount;return {ok:true};},addFood(amount){this.food+=amount;return {ok:true};},
     spendGold(amount){if(this.gold<amount)return {ok:false};this.gold-=amount;return {ok:true};},creditGold(amount){this.gold+=amount;return {ok:true};}};

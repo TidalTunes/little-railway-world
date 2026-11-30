@@ -6,14 +6,15 @@ import {createMilitarySpatial} from './military-spatial.js';
 import {createMatchState} from './match-state.js';
 import {createMilitaryNavigation} from './military-navigation.js';
 import {isHarvestableWood,streamedWoodSourceId} from './harvestable-wood.js';
+import {LOOP_ECONOMY_RULES} from './loop-economy-rules.js';
 import {walkingPlacementShapes,walkingRayDistance,walkingContact} from './walking-collision.js';
 import {MILITARY_WEAPONS,MILITARY_MOTION,ARTILLERY_BALLISTICS,solveArtilleryFlight,militaryAngle,militaryApproach,militaryTurn,getMilitaryMuzzle,getMilitaryForward,getMilitaryLocalDirection} from './military-kinematics.js';
 
 const unitRules={
-  soldier:{name:'Infantry',cityLevel:2,resources:5,food:3,health:2,attack:.5,range:72,speed:3.2,interval:.15,accuracy:.76,airAccuracy:.20,splash:0,radius:.24,height:.65,projectile:'tracer',projectileSpeed:180,spread:.018,aimSpread:.00375},
-  tank:{name:'Tank',cityLevel:4,resources:60,food:10,health:28,attack:5,range:110,minRange:4.5,speed:9,interval:1.8,accuracy:.97,airAccuracy:.72,splash:1.6,radius:1.35,height:1.1,projectile:'shell',projectileSpeed:300},
-  artillery:{name:'Artillery',cityLevel:5,resources:80,food:15,health:12,attack:8,range:80,minRange:10,speed:1.35,interval:3.5,accuracy:.82,airAccuracy:.08,splash:3.8,radius:1.35,height:.9,projectile:'arc'},
-  helicopter:{name:'Helicopter',cityLevel:3,resources:50,food:10,health:12,attack:.35,range:75,speed:12,interval:.075,accuracy:.9,airAccuracy:.9,splash:0,radius:.9,height:.9,projectile:'tracer',projectileSpeed:220},
+  soldier:{name:'Infantry',cityLevel:2,resources:25,food:3,health:2,attack:.5,range:72,speed:3.2,interval:.15,accuracy:.76,airAccuracy:.20,splash:0,radius:.24,height:.65,projectile:'tracer',projectileSpeed:180,spread:.018,aimSpread:.00375},
+  tank:{name:'Tank',cityLevel:4,resources:300,food:0,health:28,attack:5,range:110,minRange:4.5,speed:9,interval:1.8,accuracy:.97,airAccuracy:.72,splash:1.6,radius:1.35,height:1.1,projectile:'shell',projectileSpeed:300},
+  artillery:{name:'Artillery',cityLevel:5,resources:400,food:0,health:12,attack:8,range:80,minRange:10,speed:1.35,interval:3.5,accuracy:.82,airAccuracy:.08,splash:3.8,radius:1.35,height:.9,projectile:'arc'},
+  helicopter:{name:'Helicopter',cityLevel:3,resources:250,food:0,health:12,attack:.35,range:75,speed:12,interval:.075,accuracy:.9,airAccuracy:.9,splash:0,radius:.9,height:.9,projectile:'tracer',projectileSpeed:220},
 };
 export const MILITARY_RULES=Object.freeze({step:1/20,maxUnits:2048,maxProjectiles:2048,maxPerOwner:160,hoverHeight:5,flight:Object.freeze({minHeight:0,maxHeight:20,waterClearance:1.5,speed:3,acceleration:8,braking:10}),spawnWidth:7,shieldMultiplier:.5,botAttackDelay:45,
   ...Object.fromEntries(Object.entries(unitRules).map(([kind,value])=>[kind,Object.freeze({...value,cost:Object.freeze({resources:value.resources,food:value.food})})]))});
@@ -697,11 +698,12 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const strategy=getBotStrategy(ownerId)??{},maximum=strategy.maxArmy??Math.min(32,level*6);
     if(army.length>=maximum||strategy.allowRecruitment===false)return;
     const account=getAccount(ownerId),balance=account?accountBalance(account):{resources:0,food:0};
-    let resources=Math.max(8,strategy.resourceReserve??(level>=4?48:8)),food=Math.max(0,strategy.foodReserve??2);
+    const houseResources=LOOP_ECONOMY_RULES.houseResources,houseFood=LOOP_ECONOMY_RULES.houseFood;
+    let resources=Math.max(houseResources,strategy.resourceReserve??houseResources*(level>=4?6:1)),food=Math.max(0,strategy.foodReserve??houseFood);
     const counts=Object.fromEntries(kinds.map(kind=>[kind,army.filter(u=>u.kind===kind).length])),emergency=!!plan.defend&&counts.soldier<2;
     // Rebuild a lost screen immediately under attack. Keep the house floor,
     // or an explicitly lower food floor already earmarked by a muster.
-    if(emergency){resources=8;food=Math.min(food,2);}
+    if(emergency){resources=houseResources;food=Math.min(food,houseFood);}
     let kind='soldier';
     if(!emergency&&(counts.soldier>=2||bot.sequence>=3)){
       const unlocked=level>=5?['tank','helicopter','artillery']:level>=4?['tank','helicopter']:level>=3?['helicopter']:[];
@@ -709,9 +711,16 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
       const vehicle=preferred.reduce((best,k)=>!best||counts[k]<counts[best]?k:best,null);
       if(vehicle&&counts[vehicle]<Math.max(1,Math.floor(counts.soldier/4)))kind=vehicle;
     }
+    // Vehicles consume no Food. A hungry town can still field an affordable
+    // defender rather than waiting forever to fill its infantry screen.
+    if(kind==='soldier'&&balance.food<unitRules.soldier.food+food){
+      const vehicle=kinds.filter(k=>unitRules[k].food===0&&level>=unitRules[k].cityLevel&&balance.resources>=unitRules[k].resources+resources)
+        .sort((a,b)=>counts[a]-counts[b]||unitRules[a].resources-unitRules[b].resources)[0];
+      if(vehicle)kind=vehicle;
+    }
     // Save toward armor once there is a useful infantry screen. A failed
     // expensive purchase must not deadlock a new city's first defenders.
-    bot.nextKind=kind;const spec=unitRules[kind];if(balance.resources<spec.resources+resources||balance.food<spec.food+food)return;
+    bot.nextKind=kind;const spec=unitRules[kind];if(balance.resources<spec.resources+resources||spec.food>0&&balance.food<spec.food+food)return;
     const result=buy(ownerId,kind);if(result.ok){bot.sequence++;bot.spent+=result.cost.resources;army.push(result.unit);onBotRecruit(ownerId,kind);}
   }
   function updateBots(){

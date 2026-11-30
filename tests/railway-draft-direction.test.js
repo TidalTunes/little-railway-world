@@ -48,7 +48,7 @@ function fixture(){
     id:`${city.id}:home:${index}`,kind:'house',cityId:city.id,ownerId:city.ownerId,x:city.x+x,z:city.z+z,rotation:0,width:2.2,depth:2.2,
   })));
   for(const city of cities)city.houseIds=buildings.filter(home=>home.cityId===city.id).map(home=>home.id);
-  const account=city=>({ownerId:city.ownerId,cities:[city],gold:0,logs:40,
+  const account=city=>({ownerId:city.ownerId,cities:[city],gold:0,logs:200,
     resourcesAt(){return {resources:this.logs};},
     spendResources(amount){if(this.logs<amount)return {ok:false,code:'not-enough-resources'};this.logs-=amount;return {ok:true,totalResources:this.logs};},
     spendGold(){assert.fail('directed railways must spend Resources');}});

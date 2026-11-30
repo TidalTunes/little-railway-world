@@ -8,7 +8,7 @@ import {createPlayerBot} from '../src/player-bots.js';
 import {createSettlementRailways} from '../src/settlement-railways.js';
 import {createSettlementEconomy} from '../src/settlement-economy.js';
 import {createEconomicBots} from '../src/economic-bots.js';
-import {LOOP_ECONOMY_RULES,loopTrainCost} from '../src/loop-economy-rules.js';
+import {LOOP_ECONOMY_RULES,loopTrainCost,loopPickupStock,loopProductionAmount} from '../src/loop-economy-rules.js';
 
 test('island loop rivals buy complete directed railway circuits through real physical settlements',()=>{
   const world=generateWorld(createSettlementWorld({economy:'loops',military:false}),{detail:'network'});
@@ -59,7 +59,7 @@ test('island loop rivals buy complete directed railway circuits through real phy
   }
   assert.ok(railwayCost>0);assert.ok(result.stats.trainSpent>=loopTrainCost(2));
   assert.ok(result.stats.goldPaid>0,'rivals pay suppliers for actual goods');
-  assert.equal(result.stats.goldPaid,(result.stats.withdrawn.resources+result.stats.withdrawn.food)/LOOP_ECONOMY_RULES.pickupStock*LOOP_ECONOMY_RULES.pickupGold);
+  assert.equal(result.stats.goldPaid,(result.stats.withdrawn.resources/loopPickupStock('resources')+result.stats.withdrawn.food/loopPickupStock('food'))*LOOP_ECONOMY_RULES.pickupGold);
   assert.equal(result.stats.goldReserved-result.stats.goldPaid-result.stats.goldRefunded,escrowGold,'reserved fares are spent, refunded, or remain aboard');
   assert.equal(result.owners.reduce((sum,owner)=>sum+owner.gold,0)+escrowGold,games.length*LOOP_ECONOMY_RULES.startGold,'trading conserves every opening coin across players, villages and trains');
   for(const resource of ['resources','food']){
@@ -75,7 +75,7 @@ test('island loop rivals buy complete directed railway circuits through real phy
     assert.ok(Number.isSafeInteger(owner.gold)&&owner.gold>=0);assert.ok(owner.resources>=0&&owner.food>=0);
     assert.equal('resourceDebt' in owner,false);assert.equal('upkeep' in owner,false);
   }
-  assert.equal(session.player.logs,LOOP_ECONOMY_RULES.startResources+10,'the starter earns ten daytime production ticks across fifteen minutes');
+  assert.equal(session.player.logs,LOOP_ECONOMY_RULES.startResources+loopProductionAmount('resources',10),'the starter earns ten daytime production ticks across fifteen minutes');
   assert.equal(session.player.food,LOOP_ECONOMY_RULES.startFood);
   assert.equal(session.player.gold,LOOP_ECONOMY_RULES.startGold,'an unconnected player pays no fares and earns no supplier coins');
   coordinator.dispose();

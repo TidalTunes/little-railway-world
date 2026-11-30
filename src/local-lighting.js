@@ -1,12 +1,14 @@
 import * as THREE from 'three';
-import {rigidSurfacePoseMatrix,surfaceDistance} from './world-surface.js';
+import {rigidSurfacePoseMatrix,surfaceDistance,surfacePoint} from './world-surface.js';
+import {createWorldLampField} from './world-lamp-field.js';
 
 export const LOCAL_LIGHT_LIMITS=Object.freeze({lights:8,searchRadius:65,refreshSeconds:.25});
 
-/** A fixed pool of real, unshadowed lamps. Nearby windows and station downlights
- * illuminate ground and geometry; distant towns never add shader lights or
- * shadow passes. Stable slots fade before moving to another fixture. */
+/** Distant towns retain baked illumination on terrain and geometry everywhere.
+ * Eight real, unshadowed lamps add direct light up close. Stable local slots
+ * fade before moving; camera movement never rebakes the world lamp field. */
 export function createLocalLighting(scene,world){
+  const field=createWorldLampField(world);
   const slots=Array.from({length:LOCAL_LIGHT_LIMITS.lights},()=>{
     const light=new THREE.PointLight(0xffc78d,0,6,2);light.name='local-window-light';light.castShadow=false;scene.add(light);
     return {light,source:null,target:null,weight:0};
@@ -26,9 +28,14 @@ export function createLocalLighting(scene,world){
       lamps.forEach(([x,y,z,radius,intensity],index)=>{
         point.set(x*scale,y*scale,z*scale).applyMatrix4(matrix);
         sources.push({id:`${item.id??`${kind}:${item.x}:${item.z}`}:${index}`,x:item.x,z:item.z,
-          position:point.clone(),radius:radius*scale,intensity});
+          position:point.clone(),radius:radius*scale,intensity,bounce:kind==='station'?1.05:.8});
       });
     }
+    // Authored towns still glow when their high-detail cells are unloaded.
+    // Gameplay settlements already provide all of their persistent buildings.
+    const townLights=world.gameplay?[]:(world.cities??[]).map(city=>({id:`town:${city.id}`,position:surfacePoint(world,city.x,(city.y??0)+1.2,city.z),
+      radius:Math.max(8,Math.min(30,(city.radius??10)*.9)),bounce:.28}));
+    field.update([...sources,...townLights]);
   }
   function select(focus){
     selections++;
@@ -59,6 +66,6 @@ export function createLocalLighting(scene,world){
       slot.light.intensity=(slot.source?.intensity??0)*slot.weight*strength;
     }
   }
-  return {update,get lights(){return slots.map(slot=>slot.light);},get stats(){return {capacity:slots.length,active:slots.filter(slot=>slot.light.intensity>.01).length,sources:sources.length,selections};},
-    dispose(){if(disposed)return;disposed=true;for(const slot of slots){slot.light.removeFromParent();slot.light.dispose();}sources=[];}};
+  return {update,field,get lights(){return slots.map(slot=>slot.light);},get stats(){return {capacity:slots.length,active:slots.filter(slot=>slot.light.intensity>.01).length,sources:sources.length,selections,field:field.stats};},
+    dispose(){if(disposed)return;disposed=true;for(const slot of slots){slot.light.removeFromParent();slot.light.dispose();}field.dispose();sources=[];}};
 }

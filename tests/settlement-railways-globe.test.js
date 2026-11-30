@@ -35,7 +35,7 @@ test('polar stations retain a fourteen-unit throat, three-unit platform offset, 
 
 test('polar route prices, controls and true physical curvature match distance rather than chart stretch',()=>{
   const{world,rail,cities}=fixture();rail.synchronizeStations();const preview=rail.evaluate(cities[0].id,cities[1].id);
-  assert.ok(preview.valid,preview.reason);near(preview.distance,90);assert.equal(preview.cost,4);assert.equal(preview.waypointCount,1);
+  assert.ok(preview.valid,preview.reason);near(preview.distance,90);assert.equal(preview.cost,20);assert.equal(preview.waypointCount,1);
   assert.equal(railwayControlCount(cities[0],cities[1],world),1);assert.ok(railwayControlCount(cities[0],cities[1])>1,'regression fixture has a stretched chart');
   const line=preview.lines.at(-1),metric=physicalLineMetric(world,line);assert.ok(line.alignment.segments.some(s=>s.chartTransform));
   for(let s=.02;s<line.length-.02;s+=.19){

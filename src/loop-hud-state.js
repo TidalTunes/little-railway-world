@@ -1,4 +1,4 @@
-import {LOOP_ECONOMY_RULES,loopTrainCost} from './loop-economy-rules.js';
+import {LOOP_ECONOMY_RULES,loopTrainCost,loopPickupAmount} from './loop-economy-rules.js';
 const labels={resources:'Resources',wood:'Resources',metal:'Resources',food:'Food'};
 export const loopResourceLabel=resource=>labels[resource]??'Resources';
 export function loopCargo(loop,city){
@@ -8,7 +8,7 @@ export function loopCargo(loop,city){
   stops.delete(city?.id??loop?.homeCityId);
   const result={resources:0,food:0};for(const value of stops.values()){
     const resource=value==='wood'||value==='metal'?'resources':value;
-    if(Object.hasOwn(result,resource))result[resource]+=LOOP_ECONOMY_RULES.pickup;
+    if(Object.hasOwn(result,resource))result[resource]+=loopPickupAmount(resource);
   }
   return result;
 }

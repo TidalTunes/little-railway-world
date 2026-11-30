@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createLoopEconomy,LOOP_ECONOMY} from '../src/loop-economy.js';
 import {createCircuitConsist,TRAIN_CAR_SPACING} from '../src/train-consist.js';
+import {loopTrainCost} from '../src/loop-economy-rules.js';
 
 const close=(actual,expected,tolerance=1e-7)=>assert.ok(Math.abs(actual-expected)<tolerance,`${actual} should equal ${expected}`);
 const STEP=LOOP_ECONOMY.trafficStep;
@@ -48,7 +49,7 @@ test('one city corresponds to one car, duplicate station visits are removed, and
   assert.deepEqual(plan.cars.map(car=>car.offset),[0,TRAIN_CAR_SPACING,TRAIN_CAR_SPACING*2]);
   const {economy,game}=fixture(circuit);assert.equal(economy.buyTrain('city-0','loop','teal').ok,true);
   const train=economy.trains[0];assert.equal(train.carCount,3);assert.equal(train.carPoses.length,3);
-  assert.ok(train.cars.every(car=>car.amount===0));assert.equal(game.logs,980);assert.equal(game.gold,48);assert.equal(train.escrowGold,2);
+  assert.ok(train.cars.every(car=>car.amount===0));assert.equal(game.logs,1000-loopTrainCost(3));assert.equal(game.gold,48);assert.equal(train.escrowGold,2);
   assert.equal(economy.drainEvents().filter(event=>event.type==='pickup').length,0);
 });
 
@@ -122,7 +123,7 @@ test('new trains queue until the whole earlier consist clears their spawn and go
   const admitted=until(economy,trains=>trains[1].active);assert.ok(admitted[0].simulationDistance>TRAIN_CAR_SPACING*2,'the first train tail clears the home platform before admission');
   assert.equal(admitted[1].state,'moving');assert.equal(admitted[1].escrowGold,2);
   until(economy,trains=>trains.every(train=>train.laps>=1));assertFoodAccounting(economy,32);close(goldTotal(economy),50);
-  assert.equal(economy.snapshot().stats.trainSpent,40);
+  assert.equal(economy.snapshot().stats.trainSpent,2*loopTrainCost(3));
 });
 
 test('car-specific stops, finite transfers and queue admission are independent of update frame size',()=>{

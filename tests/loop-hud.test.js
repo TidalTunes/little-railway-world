@@ -44,7 +44,7 @@ function fixture(){
   const document=documentFixture(),buys=[],cycles=[],closed=[],camera=cameraFixture();
   const hud=createLoopHud({parent:document.body,world:{},ownerId:'teal',onBuyTrain:(...args)=>buys.push(args),onCycle:delta=>cycles.push(delta),onClose:()=>closed.push(true)});
   const nodes=Object.fromEntries(hud.root.querySelectorAll('[data-loop]').map(node=>[node.dataset.loop,node]));
-  const props={city,ownCity:city,selectedLoopId:loop.id,resources:{resources:20},walking:false,tool:'axe',camera,viewport,anchor:{x:5,y:.6,z:2},candidateIds:[loop.id]};
+  const props={city,ownCity:city,selectedLoopId:loop.id,resources:{resources:100},walking:false,tool:'axe',camera,viewport,anchor:{x:5,y:.6,z:2},candidateIds:[loop.id]};
   return{document,hud,nodes,buys,cycles,closed,camera,props};
 }
 
@@ -75,9 +75,9 @@ test('purchase button and Enter action share explicit selection and affordabilit
   try{
     assert.equal(hud.buySelected(),false);
     hud.update({...props,selectedLoopId:null});assert.equal(hud.root.hidden,false);assert.equal(nodes.route.hidden,true);assert.equal(nodes.city.hidden,false);assert.equal(hud.buySelected(),false);
-    hud.update({...props,resources:{resources:19}});assert.equal(hud.selectedLoopId,loop.id);assert.equal(nodes.buy.disabled,true);assert.equal(nodes.shortfall.hidden,false);assert.equal(nodes.shortfall.textContent,'1 more resources');
+    hud.update({...props,resources:{resources:99}});assert.equal(hud.selectedLoopId,loop.id);assert.equal(nodes.buy.disabled,true);assert.equal(nodes.shortfall.hidden,false);assert.equal(nodes.shortfall.textContent,'1 more resources');
     assert.equal(hud.buySelected(),false);nodes.buy.dispatch('click');assert.equal(buys.length,0);
-    hud.update(props);assert.equal(nodes.buy.disabled,false);assert.equal(nodes.shortfall.hidden,true);assert.equal(nodes.cost.textContent,'20');assert.equal(nodes.buy.getAttribute('aria-label'),'Add train · 20 resources. Takes 1 Resource or Food per stocked destination; brings 2 home. Reserves 1 Gold per lap at departure. Empty stops refund their fare. A train without enough Gold at departure is destroyed.');
+    hud.update(props);assert.equal(nodes.buy.disabled,false);assert.equal(nodes.shortfall.hidden,true);assert.equal(nodes.cost.textContent,'100');assert.equal(nodes.buy.getAttribute('aria-label'),'Add train · 100 resources. Per stocked destination: takes 10 Resources and brings 20 home, or takes 1 Food and brings 2 home. Reserves 1 Gold per lap at departure. Empty stops refund their fare. A train without enough Gold at departure is destroyed.');
     assert.equal(hud.buySelected(),true);nodes.buy.dispatch('click');assert.deepEqual(buys,[[city.id,loop.id],[city.id,loop.id]]);
     hud.update({...props,selectedLoopId:'removed'});assert.equal(hud.selectedLoopId,null);assert.equal(hud.buySelected(),false);
     const foreign={...city,ownerId:'coral'};hud.update({...props,city:foreign,ownCity:foreign});assert.equal(hud.buySelected(),false);assert.equal(nodes.buy.disabled,true);
@@ -112,7 +112,7 @@ test('circuit cycling, event containment and disposal release the action control
   const{document,hud,nodes,props,buys,cycles,closed}=fixture();let worldClicks=0;document.body.addEventListener('click',()=>worldClicks++);
   hud.update({...props,candidateIds:[loop.id,alternate.id]});assert.equal(nodes.alternatives.hidden,false);assert.equal(nodes.index.textContent,'1/2');
   nodes.previous.dispatch('click');nodes.next.dispatch('click');nodes.close.dispatch('click');assert.deepEqual(cycles,[-1,1]);assert.deepEqual(closed,[true]);assert.equal(worldClicks,0);
-  hud.update({...props,selectedLoopId:alternate.id,resources:{resources:30},candidateIds:[loop.id,alternate.id]});assert.equal(nodes.index.textContent,'2/2');assert.equal(hud.buySelected(),true);assert.deepEqual(buys,[[city.id,alternate.id]]);
+  hud.update({...props,selectedLoopId:alternate.id,resources:{resources:100},candidateIds:[loop.id,alternate.id]});assert.equal(nodes.index.textContent,'2/2');assert.equal(hud.buySelected(),true);assert.deepEqual(buys,[[city.id,alternate.id]]);
   hud.dispose();assert.equal(document.body.children.length,0);assert.equal(hud.buySelected(),false);
   for(const node of [hud.root,...Object.values(nodes)])for(const listeners of node.listeners.values())assert.equal(listeners.size,0);
   nodes.buy.dispatch('click');nodes.previous.dispatch('click');nodes.close.dispatch('click');hud.update(props);
@@ -124,7 +124,7 @@ test('route details show finite pickups, flat purchase price and reserved Gold w
   const {hud,nodes,props}=fixture();
   try{
     hud.update(props);assert.doesNotMatch(nodes.buy.title,/bonus|earn|upkeep|debt|per cargo car/i);
-    assert.match(nodes.buy.title,/20 resources/);assert.match(nodes.buy.title,/Takes 1 Resource or Food per stocked destination; brings 2 home/);
+    assert.match(nodes.buy.title,/100 resources/);assert.match(nodes.buy.title,/takes 10 Resources and brings 20 home, or takes 1 Food and brings 2 home/);
     assert.match(nodes.fare.title,/Reserves 1 Gold per lap/);assert.equal(nodes.departure.textContent,'1 / lap');assert.equal(nodes.status.hidden,true);
     hud.update({...props,selectedLoopId:null});assert.equal(nodes.operation.hidden,true);assert.equal(nodes.city.textContent.trim(),'Resources');
     hud.update({...props,selectedLoopId:null,city:{...city,neutral:true,resource:'food',ownerId:'gray',stock:{food:13}}});assert.match(nodes.city.textContent,/Food.*13/);assert.match(nodes.city.innerHTML,/13 Food available/);
@@ -135,7 +135,7 @@ test('route details show finite pickups, flat purchase price and reserved Gold w
 test('live route status updates independently from the price and permits buying before Gold is available',()=>{
   const {hud,nodes,props}=fixture(),train={loopId:loop.id,homeCityId:city.id,state:'queued',active:false};
   try{
-    hud.update({...props,resources:{resources:20,gold:0},trains:[train]});assert.equal(nodes.buy.disabled,false);assert.equal(nodes.status.hidden,false);assert.equal(nodes.status.textContent,'1 queued');
+    hud.update({...props,resources:{resources:100,gold:0},trains:[train]});assert.equal(nodes.buy.disabled,false);assert.equal(nodes.status.hidden,false);assert.equal(nodes.status.textContent,'1 queued');
     hud.update({...props,trains:[{...train,active:true,state:'moving',blocked:true,waitReason:'traffic'}]});assert.equal(nodes.status.textContent,'1 in traffic');
     hud.update({...props,trains:[{...train,active:true,state:'dwell'}]});assert.equal(nodes.status.textContent,'1 loading');
     hud.update({...props,trains:[{...train,active:true,state:'moving'}]});assert.equal(nodes.status.textContent,'1 running');

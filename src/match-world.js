@@ -7,6 +7,7 @@ import {riverBankDistance} from './hydrology.js';
 import {FARM_VILLAGE_PLAYER} from './farm-villages.js';
 import {createFarmEstate} from './farmland.js';
 import {settlementMilestone} from './settlement-progression.js';
+import {LOOP_ECONOMY_RULES} from './loop-economy-rules.js';
 
 export const MATCH_RULES=Object.freeze({teams:4,playersPerTeam:4,homeSpacing:38,sceneryRadius:36});
 export const EARTH_MATCH_RULES=Object.freeze({...MATCH_RULES,teams:12,playersPerTeam:12});
@@ -93,7 +94,7 @@ export function createMatchWorld({map='island',seed=map==='earth'?'earth-match-v
   const name=earth?'Earth · Twelve Banners':'Longshore · Four Banners';
   return {...world,name,players,cities:[],connections:[],traffic:{trainCount:0,circuits:[]},camera:{...world.camera,startInDetail:true},
     gameplay:{version:3,economy:'loops',ownerId:local.id,starterHouse:local.starterHouse,spawn:local.spawn,guaranteedTrees:trees,reservations,farmVillages,farmVillageCount:0,playerBots:bots,playerBotCount:bots.length,
-      military:{enabled:true,startResources:40,startFood:12,startGold:50},startSeconds:0,
+      military:{enabled:true,startResources:LOOP_ECONOMY_RULES.startResources,startFood:LOOP_ECONOMY_RULES.startFood,startGold:LOOP_ECONOMY_RULES.startGold},startSeconds:0,
       match:{version:1,localPlayerId:local.id,teams,players:roster}},
     geography:{...world.geography,name,kind:earth?'earth-match':'island-match'}};
 }

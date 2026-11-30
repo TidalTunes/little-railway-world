@@ -1,6 +1,7 @@
 import {LOOP_ECONOMY_RULES,loopTrainCost} from './loop-economy-rules.js';
 import {surfaceDistance,surfaceDisplacement,surfaceOffset} from './world-surface.js';
 import {loopBotJunctionOptions} from './loop-bot-junctions.js';
+import {MILITARY_RULES} from './military-simulation.js';
 
 const DETOURS=[28,-28,44,-44,64,-64];
 const TURNAROUNDS=[28,-28,44,-44].flatMap(offset=>[-.8,.8].flatMap(bias=>[1,-1,2].map(second=>({offset,bias,second}))));
@@ -32,7 +33,7 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
   const match=!!world.gameplay?.match,distance=(a,b)=>surfaceDistance(world,a,b),entries=(Array.isArray(bots)?bots:bots?.entries??[]).map((entry,index)=>({
     bot:entry.bot??entry,game:entry.game??entry.bot?.game??entry.game,config:entry.config??entry.bot?.config??{},due:index,
     state:'growing-station',targetHouses:6,routes:0,trains:0,partnerId:null,failures:new Map(),probes:new Map(),
-    resourceReserve:28,foodReserve:2,hasFoodRoute:false,hasAlliedRoute:false,growthTarget:null,growthPauseUntil:0,growthPhase:'bootstrap',recruits:0,musterGoal:1,level:0,gatherReserve:0,
+    resourceReserve:loopTrainCost(2)+LOOP_ECONOMY_RULES.houseResources,foodReserve:LOOP_ECONOMY_RULES.houseFood,hasFoodRoute:false,hasAlliedRoute:false,growthTarget:null,growthPauseUntil:0,growthPhase:'bootstrap',recruits:0,musterGoal:1,level:0,gatherReserve:0,
   }));
   const byOwner=new Map(entries.map(entry=>[entry.game.ownerId,entry]));
   const roster=new Map((world.gameplay?.match?.players??[]).map(player=>[player.id,player]));
@@ -79,12 +80,13 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
   const wallet=entry=>economy.resourcesAt?.(entry.game.ownerId)??entry.game.resourcesAt?.()??{resources:entry.game.logs??0,gold:entry.game.gold??0};
   const availableResources=entry=>wallet(entry).resources??entry.game.logs??0;
   const reserveFor=(cost,closing)=>loopTrainCost(2)+(closing?0:cost);
-  function work(entry,{targetHouses=entry.targetHouses,reserve=8,food,freeze=false}={}){
+  function work(entry,{targetHouses=entry.targetHouses,reserve=LOOP_ECONOMY_RULES.houseResources,food,freeze=false}={}){
     if(!entry.hasFoodRoute&&targetHouses>6)targetHouses=Math.min(targetHouses,Math.max(6,entry.game.houses.length));
     if(entry.growthTarget!==null&&targetHouses>6)targetHouses=Math.min(targetHouses,entry.growthTarget);
     targetHouses=Math.max(1,Math.min(64,targetHouses));
-    entry.targetHouses=targetHouses;entry.resourceReserve=reserve;entry.foodReserve=entry.growthPhase==='muster'?0:(food??(entry.game.houses.length<targetHouses?2:0));
-    entry.gatherReserve=reserve+(militaryEnabled&&entry.growthPhase==='muster'?(entry.level>=5?80:entry.level>=3?60:15):0);
+    entry.targetHouses=targetHouses;entry.resourceReserve=reserve;entry.foodReserve=entry.growthPhase==='muster'?0:(food??(entry.game.houses.length<targetHouses?LOOP_ECONOMY_RULES.houseFood:0));
+    const musterResources=Math.max(MILITARY_RULES.soldier.resources*3,...['helicopter','tank','artillery'].filter(kind=>entry.level>=MILITARY_RULES[kind].cityLevel).map(kind=>MILITARY_RULES[kind].resources));
+    entry.gatherReserve=reserve+(militaryEnabled&&entry.growthPhase==='muster'?musterResources:0);
     entry.bot.setPolicy({targetHouses:freeze?Math.max(1,Math.min(64,entry.game.houses.length)):targetHouses,logReserve:entry.gatherReserve});
   }
   function paceGrowth(entry){
@@ -140,7 +142,7 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
     const city=entry.game.cities.find(city=>!city.steward),houses=entry.game.houses.length,ownerId=entry.game.ownerId;
     entry.level=city?.level??0;
     if(!city||city.level<2){
-      entry.state='growing-station';entry.resourceReserve=Math.max(8,(6-houses)*LOOP_ECONOMY_RULES.houseResources);entry.foodReserve=Math.max(2,(6-houses)*LOOP_ECONOMY_RULES.houseFood);
+      entry.state='growing-station';entry.resourceReserve=Math.max(LOOP_ECONOMY_RULES.houseResources,(6-houses)*LOOP_ECONOMY_RULES.houseResources);entry.foodReserve=Math.max(LOOP_ECONOMY_RULES.houseFood,(6-houses)*LOOP_ECONOMY_RULES.houseFood);
       entry.targetHouses=6;entry.bot.setPolicy({targetHouses:6,logReserve:0});return;
     }
     const cityState=economy.city(city.id),loops=cityState?.loops??[],fleet=economy.trains,owned=fleet.filter(train=>train.ownerId===ownerId),balance=wallet(entry);
@@ -157,7 +159,7 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
     entry.hasAlliedRoute=[...served.keys()].some(id=>cityById.get(id)?.ownerId!==ownerId&&allied(ownerId,cityById.get(id)?.ownerId));
     paceGrowth(entry);
     const growing=houses<15,food=balance.food??entry.game.food??0,gold=balance.gold??entry.game.gold??0;
-    work(entry,{targetHouses:owned.length?15:Math.max(6,houses),reserve:owned.length?8:loopTrainCost(2),food:growing?2:0});
+    work(entry,{targetHouses:owned.length?15:Math.max(6,houses),reserve:owned.length?LOOP_ECONOMY_RULES.houseResources:loopTrainCost(2),food:growing?LOOP_ECONOMY_RULES.houseFood:0});
     entry.state=owned.length?(entry.growthPhase==='muster'?'mustering':growing?'growing':'trading'):'finding-loop';
     // Every city needs Food; allied material circuits also circulate the same
     // Gold between teammates. Prefer an unserved supplier over duplicate trains.
@@ -187,7 +189,7 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
         const next=ranked[0].loop,cost=next.cost??loopTrainCost(next.cityIds?.length??2);
         work(entry,{targetHouses:owned.length?15:Math.max(6,houses),reserve:cost,freeze:!owned.length});
         const purchased=economy.buyTrain(city.id,next.id,ownerId);
-        if(purchased.ok){entry.trains++;stats.trains++;entry.state='trading';if(next.cityIds?.some(id=>resourceOf(id)==='food'))entry.hasFoodRoute=true;paceGrowth(entry);work(entry,{targetHouses:15,reserve:8});}
+        if(purchased.ok){entry.trains++;stats.trains++;entry.state='trading';if(next.cityIds?.some(id=>resourceOf(id)==='food'))entry.hasFoodRoute=true;paceGrowth(entry);work(entry,{targetHouses:15,reserve:LOOP_ECONOMY_RULES.houseResources});}
         else entry.state='saving-train';
         return;
       }

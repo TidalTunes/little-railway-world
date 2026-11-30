@@ -9,7 +9,7 @@ import {createSettlementSession} from '../src/settlement-session.js';
 import {createSettlementRailways} from '../src/settlement-railways.js';
 import {createSettlementEconomy} from '../src/settlement-economy.js';
 
-function wallet(){return{logs:500,food:100,spendResources(n){if(this.logs<n)return{ok:false};this.logs-=n;return{ok:true};},spendFood(n){if(this.food<n)return{ok:false};this.food-=n;return{ok:true};},addLogs(n){this.logs+=n;}};}
+function wallet(){return{logs:2500,food:100,spendResources(n){if(this.logs<n)return{ok:false};this.logs-=n;return{ok:true};},spendFood(n){if(this.food<n)return{ok:false};this.food-=n;return{ok:true};},addLogs(n){this.logs+=n;}};}
 function fixture({players,surface,surfaceAt=()=>({type:'ground',height:0}),placements=[],cities,botOwners=[]}={}){
   players??=[{id:'a',teamId:'blue',spawn:{x:-60,z:0,heading:0}},{id:'b',teamId:'blue',spawn:{x:-30,z:0,heading:0}},{id:'c',teamId:'red',spawn:{x:60,z:0,heading:0}}];
   const world={seed:'match-test',players,surface,gameplay:{match:{localPlayerId:players[0].id,players}}},accounts=new Map(players.map(p=>[p.id,wallet()]));
@@ -23,7 +23,7 @@ function place(u,x,z,y=0){Object.assign(u,{x,z,y,nextShotAt:999});return u;}
 const globe={type:'sphere',radius:100,complete:true,origin:{longitude:0,latitude:0},projection:{type:'equirectangular',radius:100,centralLongitude:0,centralLatitude:0}};
 
 test('a match creates one free owned founder per player and possession is exclusive',()=>{
-  const f=fixture();assert.equal(f.sim.units.length,3);assert.ok([...f.accounts.values()].every(a=>a.logs===500&&a.food===100));
+  const f=fixture();assert.equal(f.sim.units.length,3);assert.ok([...f.accounts.values()].every(a=>a.logs===2500&&a.food===100));
   const own=f.sim.controlledUnit('a'),allyFounder=f.sim.controlledUnit('b');assert.equal(own.founder,true);const ally=infantry(f,'b');assert.equal(own.avatarPlayerId,'a');assert.equal(f.sim.spawnPlayer('a').unit,own);assert.equal(f.sim.units.length,4);
   assert.equal(f.sim.possess('a',allyFounder.id).code,'not-authorized');assert.equal(f.sim.possess('a',ally.id).code,'not-authorized');assert.equal(f.sim.setRole('a','tps').ok,true);assert.equal(f.sim.setRole('a','hybrid').code,'capture-required');
   assert.equal(f.sim.possess('a',ally.id).code,'unit-possessed');f.sim.release('b');assert.equal(f.sim.possess('a',ally.id).ok,true);assert.equal(ally.ownerId,'b');assert.equal(own.controlledBy,null);
@@ -111,13 +111,13 @@ test('outposts and gray villages cannot be captured and founders do not lose the
 
 test('match bots preserve construction funds and wait for a level-two city before recruiting',()=>{
   const cities=[{id:'founder',ownerId:'a',x:-60,z:0,radius:4,outpost:true,houseCount:1,level:0},{id:'enemy',ownerId:'c',x:60,z:0,radius:4,outpost:false,houseCount:3,level:1}],f=fixture({cities,botOwners:['c']});
-  f.accounts.get('c').logs=40;f.accounts.get('c').food=12;tick(f.sim,5);assert.equal(f.sim.units.length,3);assert.equal(f.accounts.get('c').logs,40);
-  cities[1].level=2;cities[1].houseCount=6;tick(f.sim,4);assert.ok(f.sim.units.length>3);assert.ok(f.accounts.get('c').logs>=8);assert.ok(f.accounts.get('c').food>=2);
+  f.accounts.get('c').logs=200;f.accounts.get('c').food=12;tick(f.sim,5);assert.equal(f.sim.units.length,3);assert.equal(f.accounts.get('c').logs,200);
+  cities[1].level=2;cities[1].houseCount=6;tick(f.sim,4);assert.ok(f.sim.units.length>3);assert.ok(f.accounts.get('c').logs>=40);assert.ok(f.accounts.get('c').food>=2);
 });
 
 test('a defeated controlled body is replaced after five seconds without spending the player wallet',()=>{
   const f=fixture(),unit=f.sim.controlledUnit('a');unit.hp=0;f.sim.update(.05);assert.equal(f.sim.controlledUnit('a'),null);tick(f.sim,4.8);assert.equal(f.sim.controlledUnit('a'),null);
-  tick(f.sim,.5);const replacement=f.sim.controlledUnit('a');assert.ok(replacement);assert.notEqual(replacement.id,unit.id);assert.equal(replacement.kind,'soldier');assert.equal(replacement.founder,true);assert.equal(f.accounts.get('a').logs,500);
+  tick(f.sim,.5);const replacement=f.sim.controlledUnit('a');assert.ok(replacement);assert.notEqual(replacement.id,unit.id);assert.equal(replacement.kind,'soldier');assert.equal(replacement.founder,true);assert.equal(f.accounts.get('a').logs,2500);
   assert.ok(f.sim.drainEvents().some(e=>e.type==='player-respawned'));
 });
 
@@ -160,7 +160,7 @@ test('capture and city award transfer real settlements, stations and minute prod
   const world={seed:'integrated-capture',players,gameplay:{economy:'loops',ownerId:'a',starterHouse:home('a',0),match:{localPlayerId:'a',players},playerBots:players.slice(1).map(p=>({id:p.id,ownerId:p.id,starterHouse:home(p.id,p.spawn.x)}))}};
   const session=createSettlementSession(world,{surfaceAt:flat}),railways=createSettlementRailways(world,{session,surfaceAt:flat,sceneryCatalog:[]}),economy=createSettlementEconomy(world,{session,railways});
   for(const game of session.accounts){
-    assert.deepEqual([game.logs,game.food,game.gold],[40,12,50]);
+    assert.deepEqual([game.logs,game.food,game.gold],[200,12,50]);
     game.setEconomy({resourcesAt:p=>economy.resourcesAt(game.ownerId,p),spendConstruction:(p,c)=>economy.spendConstruction(game.ownerId,p,c),spendResources:n=>economy.spendResources(game.ownerId,n),creditResources:n=>economy.creditResources(game.ownerId,n)});
   }
   for(const x of [5,-5])assert.ok(session.player.build({x,z:0}).ok);
@@ -183,10 +183,10 @@ test('capture and city award transfer real settlements, stations and minute prod
   }}
   advance(21);assert.equal(captures,1);assert.deepEqual(balances(),beforeCapture);assert.equal(session.cities.find(c=>c.id===target.id).ownerId,'a');assert.equal(economy.city(target.id).ownerId,'a');
   assert.equal(railways.stations.find(s=>s.id===station.id).ownerId,'a');assert.equal(session.playerRole('c'),'tps');assert.equal(enemy.population,0);
-  advance(39);const first=economy.drainEvents().filter(e=>e.type==='production');assert.deepEqual(first.map(e=>[e.ownerId,e.amount]).sort(),[['a',12],['b',1]]);
+  advance(39);const first=economy.drainEvents().filter(e=>e.type==='production');assert.deepEqual(first.map(e=>[e.ownerId,e.amount]).sort(),[['a',120],['b',10]]);
   const invitation=sim.match.invitations.find(invite=>invite.toPlayerId==='b');assert.ok(invitation);const beforeAward=balances();assert.ok(sim.acceptCity('b',invitation.id).ok);advance(.6);
   assert.deepEqual(balances(),beforeAward);assert.equal(session.playerRole('b'),'hybrid');assert.equal(session.cities.find(c=>c.id===target.id).ownerId,'b');assert.equal(railways.stations.find(s=>s.id===station.id).ownerId,'b');assert.equal(economy.city(target.id).ownerId,'b');
-  advance(59.4);const second=economy.drainEvents().filter(e=>e.type==='production');assert.deepEqual(second.map(e=>[e.ownerId,e.amount]).sort(),[['a',6],['b',7]]);
+  advance(59.4);const second=economy.drainEvents().filter(e=>e.type==='production');assert.deepEqual(second.map(e=>[e.ownerId,e.amount]).sort(),[['a',60],['b',70]]);
   sim.dispose();sim.update(1);assert.equal(sim.units.length,0);assert.deepEqual(sim.drainEvents(),[]);assert.equal(sim.buy('a','soldier').code,'disposed');
 });
 
@@ -229,7 +229,7 @@ test('capture pauses through contention and withdrawal; a new attacking team sta
 
 test('recruitment gates every kind before payment and uses an eligible city spawn ring',()=>{
   const f=fixture(),account=f.accounts.get('a'),city=f.cities.find(c=>c.ownerId==='a');
-  const requirements={soldier:[2,5,3],helicopter:[3,50,10],tank:[4,60,10],artillery:[5,80,15]};
+  const requirements={soldier:[2,25,3],helicopter:[3,250,0],tank:[4,300,0],artillery:[5,400,0]};
   for(const [kind,[level,resources,food]] of Object.entries(requirements)){
     assert.equal(MILITARY_RULES[kind].cityLevel,level);assert.deepEqual(MILITARY_RULES[kind].cost,{resources,food});
     city.level=level-1;const before=[account.logs,account.food],locked=f.sim.buy('a',kind);assert.equal(locked.code,'city-level-required');assert.equal(locked.requiredLevel,level);assert.deepEqual([account.logs,account.food],before);
@@ -244,5 +244,5 @@ test('bot recruiting respects unlocks, then saves for expensive vehicles without
   const f=fixture({botOwners:['c']}),city=f.cities.find(c=>c.ownerId==='c');city.level=2;tick(f.sim,4);
   assert.ok(f.sim.units.some(u=>u.ownerId==='c'&&!u.founder));assert.ok(f.sim.units.filter(u=>u.ownerId==='c'&&!u.founder).every(u=>u.kind==='soldier'));
   city.level=5;tick(f.sim,24);const army=f.sim.units.filter(u=>u.ownerId==='c'&&!u.founder);
-  assert.ok(army.some(u=>u.kind==='artillery'));assert.ok(army.some(u=>u.kind==='tank'));assert.ok(500-f.accounts.get('c').logs>55);assert.ok(f.accounts.get('c').logs>=8);assert.ok(f.accounts.get('c').food>=2);f.sim.dispose();
+  assert.ok(army.some(u=>u.kind==='artillery'));assert.ok(army.some(u=>u.kind==='tank'));assert.ok(2500-f.accounts.get('c').logs>275);assert.ok(f.accounts.get('c').logs>=40);assert.ok(f.accounts.get('c').food>=2);f.sim.dispose();
 });

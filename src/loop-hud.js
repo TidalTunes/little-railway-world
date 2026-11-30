@@ -1,7 +1,7 @@
 import {loopHudState,loopResourceLabel} from './loop-hud-state.js';
 import {createLoopHudAnchor} from './loop-hud-anchor.js';
 import {resourceIcon} from './resource-icons.js';
-import {LOOP_ECONOMY_RULES} from './loop-economy-rules.js';
+import {loopPickupAmount,loopPickupStock} from './loop-economy-rules.js';
 const write=(node,value)=>{if(node.textContent!==String(value))node.textContent=value;};
 const icon=resource=>resource==='train'?'<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="16" rx="3"/><path d="M5 11h14M8 6h8M8 22l2-3m6 3-2-3M8 15h1m6 0h1"/></svg>':resourceIcon(resource==='food'?'food':resource==='gold'?'gold':'resources');
 
@@ -43,7 +43,7 @@ export function createLoopHud({parent,world,ownerId,onBuyTrain,onCycle,onClose,d
     nodes.route.hidden=!selected;nodes.operation.hidden=!selected;nodes.city.hidden=!!selected;nodes.shortfall.hidden=!selected||!shortfall;
     if(selected){
       nodes.buy.disabled=!canBuy;write(nodes.cost,state.cost);
-      const yieldDescription=`Takes ${LOOP_ECONOMY_RULES.pickupStock} Resource or Food per stocked destination; brings ${LOOP_ECONOMY_RULES.pickup} home.`;
+      const yieldDescription=`Per stocked destination: takes ${loopPickupStock('resources')} Resources and brings ${loopPickupAmount('resources')} home, or takes ${loopPickupStock('food')} Food and brings ${loopPickupAmount('food')} home.`;
       const fareDescription=`Reserves ${state.departureGold} Gold per lap at departure. Empty stops refund their fare. A train without enough Gold at departure is destroyed.`;
       nodes.buy.setAttribute('aria-label',`Add train · ${state.cost} resources. ${yieldDescription} ${fareDescription}`);nodes.buy.title=`Add train · ${state.cost} resources · Enter. ${yieldDescription} ${fareDescription}`;
       write(nodes.departure,`${state.departureGold} / lap`);nodes.fare.title=fareDescription;nodes.fare.setAttribute('aria-label',fareDescription);

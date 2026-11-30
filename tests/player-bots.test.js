@@ -7,6 +7,7 @@ import {createSettlementWorld} from '../src/settlement-world.js';
 import {generateWorld,generateWorldRegion} from '../src/world-model.js';
 import {preparePlayerBotScenery} from '../src/player-bot-world.js';
 import {createMatchWorld} from '../src/match-world.js';
+import {LOOP_ECONOMY_RULES} from '../src/loop-economy-rules.js';
 
 const flat=()=>({type:'ground',height:0});
 const configuration=()=>({id:'bot:coral',ownerId:'coral',idPrefix:'bot:coral:',
@@ -134,10 +135,10 @@ test('desert founders mine real deposits within reach at the same cooldown as th
   const config=configuration(),world={seed:'ore-builder',gameplay:{...config,economy:'loops'}};
   const ore={id:'ore:coral:0',kind:'rock',resource:'resources',workKind:'ore',x:0,y:0,z:6,scale:1,collisionRadius:1.02};
   const game=createSettlementGame(world,{config,surfaceAt:flat}),hits=[];let time=0;
-  const bot=createPlayerBot(world,game,{config,surfaceAt:flat,getPlacements:()=>[ore],policy:{targetHouses:1,logReserve:45},
+  const bot=createPlayerBot(world,game,{config,surfaceAt:flat,getPlacements:()=>[ore],policy:{targetHouses:1,logReserve:LOOP_ECONOMY_RULES.startResources+5},
     onMine:(result,target,position)=>hits.push({result,target,position,time})});
   for(let i=0;i<3600&&!bot.stopped;i++){time+=1/60;game.updateHarvesting(1/60);bot.update(1/60);}
-  assert.equal(bot.stopped,true);assert.equal(game.logs,45);assert.equal(hits.length,5);
+  assert.equal(bot.stopped,true);assert.equal(game.logs,LOOP_ECONOMY_RULES.startResources+5);assert.equal(hits.length,5);
   assert.equal(bot.stats.oreStrikes,5);assert.equal(bot.stats.trees,0);assert.equal(bot.stats.logsEarned,5);
   assert.equal(game.houses.length,1);assert.equal(game.isTreeRemoved(ore),false);
   for(let i=0;i<hits.length;i++){
@@ -152,10 +153,10 @@ test('desert founders mine real deposits within reach at the same cooldown as th
 test('an ore-only start earns and spends the ordinary construction cost instead of waiting for trees',()=>{
   const config=configuration(),world={seed:'ore-building',gameplay:{...config,economy:'loops'}};
   const ore={id:'ore:coral:0',kind:'rock',resource:'resources',workKind:'ore',x:0,y:0,z:6,scale:1,collisionRadius:1.02};
-  const game=createSettlementGame(world,{config,surfaceAt:flat});game.spendResources(40);
+  const game=createSettlementGame(world,{config,surfaceAt:flat});game.spendResources(LOOP_ECONOMY_RULES.startResources);
   const bot=createPlayerBot(world,game,{config,surfaceAt:flat,getPlacements:()=>[ore],policy:{targetHouses:2}});
   for(let i=0;i<6000&&!bot.stopped;i++){game.updateHarvesting(1/60);bot.update(1/60);}
-  assert.equal(game.houses.length,2);assert.equal(bot.stats.oreStrikes,8);assert.equal(game.logs,0);
+  assert.equal(game.houses.length,2);assert.equal(bot.stats.oreStrikes,LOOP_ECONOMY_RULES.houseResources);assert.equal(game.logs,0);
   assert.equal(game.food,10);assert.equal(bot.stats.houses,1);assert.equal(bot.stopped,true);
 });
 
@@ -181,7 +182,7 @@ test('the dense default forest founder clears its own blueprint and keeps search
   for(let time=0;time<150&&game.houses.length<6;time+=.25){otherTownRevision++;bot.update(.25);}
   assert.equal(game.houses.length,6);assert.equal(game.cities[0].level,2);
   assert.ok(bot.stats.trees>0,'forest foundations still require real chopping');assert.equal(bot.stats.blocked,0);
-  assert.equal(game.logs,40+bot.stats.logsEarned-5*8);assert.equal(game.food,2);
+  assert.equal(game.logs,LOOP_ECONOMY_RULES.startResources+bot.stats.logsEarned-5*LOOP_ECONOMY_RULES.houseResources);assert.equal(game.food,2);
 });
 
 test('a reassigned TPS founder walks to its new city and resumes building without teleporting',()=>{
@@ -210,5 +211,5 @@ test('a reassigned TPS founder walks to its new city and resumes building withou
   assert.equal(game.houses.length,4);assert.equal(game.cities[0].id,newCity);
   assert.ok(game.houses.every(home=>home.x>30),'the old construction job cannot donate houses to the captured city');
   assert.ok(Math.hypot(bot.position.x-original.x,bot.position.z-original.z)>30);
-  assert.equal(game.logs,40-3*8);assert.equal(game.food,12-3*2);
+  assert.equal(game.logs,LOOP_ECONOMY_RULES.startResources-3*LOOP_ECONOMY_RULES.houseResources);assert.equal(game.food,12-3*2);
 });

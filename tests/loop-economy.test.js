@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSettlementGame} from '../src/settlement-game.js';
 import {LOOP_ECONOMY,cityResource} from '../src/loop-economy.js';
-import {loopTrackCost,loopTrainCost} from '../src/loop-economy-rules.js';
+import {loopTrackCost,loopTrainCost,loopProductionAmount,loopPickupAmount,loopPickupStock} from '../src/loop-economy-rules.js';
 import {createSettlementEconomy} from '../src/settlement-economy.js';
 
 const flat=()=>({type:'ground',height:0});
@@ -26,13 +26,13 @@ function fixture({closed=true,population=1,formed=true,stock=0,trafficFactory=fr
   return {world,game,city,session,railways,economy,loop,networkFactory,setPopulation(value){populationHomes=Array.from({length:value},(_,i)=>({id:`population:${i}`,x:0,z:0}));session.revision++;}};
 }
 
-test('loop mode starts with a global wallet and eight-resource homes, with no tool requirement or outposts',()=>{
+test('loop mode starts with a global wallet and forty-resource homes, with no tool requirement or outposts',()=>{
   const {world}=fixture(),game=createSettlementGame(world,{surfaceAt:flat});
-  assert.equal(game.logs,40);assert.equal(game.food,12);assert.equal(game.gold,50);assert.equal(game.economyMode,'loops');
-  assert.deepEqual(game.constructionCost,{resources:8,food:2});
+  assert.equal(game.logs,200);assert.equal(game.food,12);assert.equal(game.gold,50);assert.equal(game.economyMode,'loops');
+  assert.deepEqual(game.constructionCost,{resources:40,food:2});
   const before=game.snapshot();assert.equal(game.build({x:40,z:0}).code,'outside-city');assert.deepEqual(game.snapshot(),before);
   game.addLogs(60);assert.ok(game.build({x:5,z:0}).ok);assert.ok(game.build({x:0,z:5}).ok);
-  assert.equal(game.cities.length,1);assert.deepEqual(game.constructionCost,{resources:8,food:2});
+  assert.equal(game.cities.length,1);assert.deepEqual(game.constructionCost,{resources:40,food:2});
   assert.equal(game.settleIncome(600),null);
 });
 
@@ -45,19 +45,33 @@ test('all player biomes produce unified resources and only neutral villages prod
   assert.equal(cityResource(world,{ownerId:'other',neutral:true}),'food');
 });
 
+test('automation scales Resources independently of Food, hand gathering and calendar timing',()=>{
+  assert.equal(loopProductionAmount('resources',6),60);assert.equal(loopProductionAmount('food',6),6);
+  assert.equal(loopPickupAmount('resources'),20);assert.equal(loopPickupStock('resources'),10);
+  assert.equal(loopPickupAmount('food'),2);assert.equal(loopPickupStock('food'),1);
+  assert.equal(LOOP_ECONOMY.chopResources,1);assert.equal(LOOP_ECONOMY.miningSeconds,1.2);
+  assert.equal(LOOP_ECONOMY.productionSeconds,60);assert.equal(LOOP_ECONOMY.daySeconds,300);assert.equal(LOOP_ECONOMY.nightSeconds,300);
+  for(const population of [-1,1.5,NaN,Infinity,Number.MAX_SAFE_INTEGER])assert.equal(loopProductionAmount('resources',population),0);
+  assert.equal(loopProductionAmount('gold',6),0);assert.equal(loopPickupAmount('gold'),0);assert.equal(loopPickupStock('gold'),0);
+  const {economy}=fixture({population:6});
+  assert.equal(economy.city('own').productionRate,1);assert.equal(economy.city('farm').productionRate,.1);
+  assert.equal(economy.resourcesAt('teal').rates.resources,60);assert.equal(economy.resourcesAt('gray').rates.food,6);
+  economy.update(300);assert.equal(economy.city('own').productionRate,0);assert.equal(economy.resourcesAt('teal').rates.resources,0);
+});
+
 test('calendar production pays exactly on daytime minute boundaries, including sunset',()=>{
   const {economy,game}=fixture();
-  economy.update(.01,{elapsedSeconds:59.999});assert.equal(game.logs,40);
+  economy.update(.01,{elapsedSeconds:59.999});assert.equal(game.logs,200);
   assert.ok(Math.abs(economy.snapshot().clock.secondsRemaining-.001)<1e-6);
-  economy.update(.01,{elapsedSeconds:60});assert.equal(game.logs,41);
+  economy.update(.01,{elapsedSeconds:60});assert.equal(game.logs,210);
   economy.update(100,{elapsedSeconds:20});assert.equal(economy.elapsed,60,'a stale absolute clock cannot advance or rewind the economy');
-  economy.update(0,{elapsedSeconds:300});assert.equal(game.logs,45);assert.equal(game.gold,50);
+  economy.update(0,{elapsedSeconds:300});assert.equal(game.logs,250);assert.equal(game.gold,50);
   assert.equal(economy.resourcesAt('gray').food,30);
-  assert.deepEqual(economy.snapshot().stats.produced,{resources:5,food:30});
+  assert.deepEqual(economy.snapshot().stats.produced,{resources:50,food:30});
   assert.equal(economy.snapshot().clock.dayPhase,'night');assert.equal(economy.snapshot().clock.secondsRemaining,360);
-  economy.update(300);assert.equal(game.logs,45);assert.equal(economy.snapshot().clock.dayPhase,'day');
+  economy.update(300);assert.equal(game.logs,250);assert.equal(economy.snapshot().clock.dayPhase,'day');
   assert.equal(economy.snapshot().clock.secondsRemaining,60);assert.equal(economy.snapshot().clock.ticksRemaining,5);
-  economy.update(60);assert.equal(game.logs,46);
+  economy.update(60);assert.equal(game.logs,260);
   assert.deepEqual(economy.drainEvents().filter(event=>event.ownerId==='teal').map(event=>event.time),[60,120,180,240,300,660]);
   const before=economy.snapshot();assert.equal(economy.creditProduction('teal','resources',100,'cosmetic-trip').ok,false);
   assert.deepEqual(economy.snapshot(),before);
@@ -66,12 +80,12 @@ test('calendar production pays exactly on daytime minute boundaries, including s
 test('outposts and populations beyond level five receive full boundary payouts without fractional accrual',()=>{
   const {economy,game,setPopulation}=fixture({formed:false});
   assert.equal(economy.cities.some(city=>city.ownerId==='teal'),false);
-  economy.update(59);assert.equal(game.logs,40);setPopulation(21);
-  economy.update(1);assert.equal(game.logs,61,'the population at the boundary determines the whole payout');
-  economy.update(59);setPopulation(0);economy.update(1);assert.equal(game.logs,61);
-  setPopulation(37);economy.update(60);assert.equal(game.logs,98);
+  economy.update(59);assert.equal(game.logs,200);setPopulation(21);
+  economy.update(1);assert.equal(game.logs,410,'the population at the boundary determines the whole payout');
+  economy.update(59);setPopulation(0);economy.update(1);assert.equal(game.logs,410);
+  setPopulation(37);economy.update(60);assert.equal(game.logs,780);
   const owner=economy.snapshot().owners.find(owner=>owner.ownerId==='teal');
-  assert.equal(owner.population,37);assert.equal(owner.rates.resources,37);assert.equal(economy.resourcesAt('teal').cityId,null);
+  assert.equal(owner.population,37);assert.equal(owner.rates.resources,370);assert.equal(economy.resourcesAt('teal').cityId,null);
 });
 
 test('production is frame independent across population changes, day and night',()=>{
@@ -81,17 +95,17 @@ test('production is frame independent across population changes, day and night',
     assert.deepEqual(a.economy.snapshot(),b.economy.snapshot());
     assert.deepEqual(a.economy.drainEvents(),b.economy.drainEvents());a.setPopulation(population);b.setPopulation(population);
   }
-  assert.equal(a.game.logs,40+85+4);
+  assert.equal(a.game.logs,200+850+40);
 });
 
 test('resource and food construction is atomic and uses the authoritative food wallet',()=>{
   const {economy,game}=fixture(),before=economy.snapshot();
-  for(const cost of [{resources:41},{resources:8,food:13},{resources:8,tools:2},{resources:8,timber:8},{wood:8},{metal:1},{resources:-1},{resources:1.5},{resources:NaN}]){
+  for(const cost of [{resources:201},{resources:8,food:13},{resources:8,tools:2},{resources:8,timber:8},{wood:8},{metal:1},{resources:-1},{resources:1.5},{resources:NaN}]){
     assert.equal(economy.spendConstruction('teal',null,cost).ok,false);assert.deepEqual(economy.snapshot(),before);
   }
-  assert.ok(economy.spendConstruction('teal',null,{resources:8,food:2}).ok);assert.equal(game.logs,32);assert.equal(game.food,10);
-  assert.ok(economy.spendConstruction('teal',null,{timber:4,tools:0}).ok);assert.equal(game.logs,28);
-  assert.deepEqual(economy.snapshot().stats.construction,{resources:12,food:2});
+  assert.ok(economy.spendConstruction('teal',null,{resources:40,food:2}).ok);assert.equal(game.logs,160);assert.equal(game.food,10);
+  assert.ok(economy.spendConstruction('teal',null,{timber:4,tools:0}).ok);assert.equal(game.logs,156);
+  assert.deepEqual(economy.snapshot().stats.construction,{resources:44,food:2});
   assert.equal(economy.resourcesAt('teal').wood,undefined);assert.equal(economy.resourcesAt('teal').metal,undefined);
 });
 
@@ -104,9 +118,9 @@ function until(economy,predicate,maxSeconds=80){
 }
 function treasury(economy){const snapshot=economy.snapshot();return snapshot.owners.reduce((sum,o)=>sum+o.gold,0)+snapshot.trains.reduce((sum,t)=>sum+t.escrowGold,0);}
 
-test('train costs are a flat twenty Resources and station fares are separate',()=>{
-  for(const n of [1,2,3,8])assert.equal(loopTrainCost(n),20);
-  assert.equal(loopTrainCost(0),Infinity);assert.equal(loopTrackCost(48),2);assert.equal(loopTrackCost(48.01),4);
+test('train costs are a flat one hundred Resources and station fares are separate',()=>{
+  for(const n of [1,2,3,8])assert.equal(loopTrainCost(n),100);
+  assert.equal(loopTrainCost(0),Infinity);assert.equal(loopTrackCost(48),10);assert.equal(loopTrackCost(48.01),20);
   const {economy}=fixture();assert.equal(economy.loops('own')[0].departureGold,1);
   assert.equal(LOOP_ECONOMY.speed,5);assert.equal(LOOP_ECONOMY.dwell,1);assert.equal(LOOP_ECONOMY.pickup,2);assert.equal(LOOP_ECONOMY.pickupStock,1);
 });
@@ -115,7 +129,7 @@ test('purchase validates ownership and resources, then destroys a newly purchase
   const open=fixture({closed:false});assert.equal(open.economy.buyTrain('own','circle','teal').code,'no-complete-loop');
   const {economy,game}=fixture();assert.equal(economy.buyTrain('farm','circle','teal').code,'not-your-city');
   assert.equal(economy.buyTrain('own','circle','coral').code,'not-your-city');assert.equal(economy.buyTrain('own','missing','teal').code,'no-complete-loop');
-  game.spendLogs(21);assert.equal(economy.buyTrain('own','circle','teal').code,'not-enough-resources');
+  game.spendLogs(101);assert.equal(economy.buyTrain('own','circle','teal').code,'not-enough-resources');
   game.addLogs(1);game.spendGold(50);const bought=economy.buyTrain('own','circle','teal');assert.equal(bought.ok,true);
   assert.equal(game.logs,0);assert.equal(game.gold,0);assert.equal(economy.trains.length,0);
   const events=economy.drainEvents();assert.deepEqual(events.map(event=>event.type),['train-bought','train-destroyed']);
@@ -123,13 +137,13 @@ test('purchase validates ownership and resources, then destroys a newly purchase
   assert.equal(destroyed.ownerId,'teal');assert.equal(destroyed.homeCityId,'own');assert.equal(destroyed.cityId,'own');
   assert.equal(destroyed.x,10);assert.equal(destroyed.y,0);assert.equal(destroyed.z,0);assert.ok(Number.isFinite(destroyed.angle));
   assert.equal(destroyed.carPoses.length,2);assert.ok(destroyed.cars.every(car=>car.amount===0));
-  assert.equal(economy.snapshot().stats.trainsLost,1);assert.equal(economy.snapshot().stats.trainSpent,20);
+  assert.equal(economy.snapshot().stats.trainsLost,1);assert.equal(economy.snapshot().stats.trainSpent,100);
   game.creditGold(1);economy.update(5);assert.equal(economy.trains.length,0);assert.equal(economy.drainEvents().length,0,'destroyed trains never rejoin or emit a second explosion');
 });
 
 test('one finite Food plus one trade bonus loads once; held Gold pays and cargo arrives home later',()=>{
   const {economy,game}=fixture({stock:3});assert.ok(economy.buyTrain('own','circle','teal').ok);
-  assert.equal(game.logs,20);assert.equal(game.gold,49);assert.equal(treasury(economy),50);
+  assert.equal(game.logs,100);assert.equal(game.gold,49);assert.equal(treasury(economy),50);
   assert.deepEqual(economy.trains[0].cargo,{resources:0,food:0});
   assert.equal(economy.drainEvents().some(e=>['pickup','station-payment','delivery'].includes(e.type)),false);
   const stopped=until(economy,()=>economy.trains[0].state==='dwell');
@@ -143,7 +157,7 @@ test('one finite Food plus one trade bonus loads once; held Gold pays and cargo 
   const location=stationEvents.find(e=>e.type==='pickup');assert.equal(location.amount,2);assert.equal(location.stockTaken,1);assert.equal(location.minted,1);assert.equal(location.stationId,'farm-station');assert.equal(location.x,-10);
   assert.ok(Math.abs(stopped.carPoses[1].x-location.x)<1e-8);assert.ok(Math.abs(stopped.carPoses[1].z-location.z)<1e-8);
   economy.update(.8);assert.equal(economy.trains[0].simulationDistance,stopped.simulationDistance);assert.equal(economy.drainEvents().length,0);
-  until(economy,()=>economy.trains[0].laps===1);assert.equal(game.food,14);assert.equal(game.logs,20);assert.equal(game.gold,49);
+  until(economy,()=>economy.trains[0].laps===1);assert.equal(game.food,14);assert.equal(game.logs,100);assert.equal(game.gold,49);
   assert.equal(economy.trains[0].stopCityId,'own');assert.deepEqual(economy.trains[0].cargo,{resources:0,food:0});
   const returned=economy.drainEvents();assert.equal(returned.filter(e=>e.type==='delivery').length,1);assert.equal(returned.some(e=>e.type==='pickup'),false);
   assert.deepEqual(returned.find(e=>e.type==='delivery').resources,{resources:0,food:2,gold:0});
@@ -154,7 +168,7 @@ test('empty destination refunds its reserved fare without inventing goods or coi
   const {economy,game}=fixture();economy.buyTrain('own','circle','teal');assert.equal(game.gold,49);
   until(economy,()=>economy.trains[0].state==='dwell');assert.equal(game.gold,50);
   assert.equal(economy.trains[0].escrowGold,0);assert.equal(economy.resourcesAt('gray').gold,0);assert.deepEqual(economy.trains[0].cargo,{resources:0,food:0});
-  until(economy,()=>economy.trains[0].laps===1);assert.equal(game.food,12);assert.equal(game.logs,20);
+  until(economy,()=>economy.trains[0].laps===1);assert.equal(game.food,12);assert.equal(game.logs,100);
   const stats=economy.snapshot().stats;assert.equal(stats.goldRefunded,1);assert.equal(stats.goldPaid,0);assert.equal(stats.emptyVisits,1);
   assert.equal(treasury(economy),50);assert.equal(economy.drainEvents().filter(e=>e.type==='pickup').length,0);
 });
@@ -193,16 +207,38 @@ test('scarce destination goods cannot be sold twice to simultaneous buyers',()=>
 
 test('foreign pickup deducts player Resources and transfers its fare to that player',()=>{
   const {economy,game,session,world}=fixture();
-  const foreign={ownerId:'coral',logs:40,food:12,gold:50,population:6,cities:[{id:'farm',ownerId:'coral',x:20,z:0,level:2,houseCount:6}],
+  const foreign={ownerId:'coral',logs:200,food:12,gold:50,population:6,cities:[{id:'farm',ownerId:'coral',x:20,z:0,level:2,houseCount:6}],
     spendLogs(n){if(this.logs<n)return{ok:false};this.logs-=n;return{ok:true};},addLogs(n){this.logs+=n;return{ok:true};},
     spendGold(n){if(this.gold<n)return{ok:false};this.gold-=n;return{ok:true};},creditGold(n){this.gold+=n;return{ok:true};},
     addFood(n){this.food+=n;return{ok:true};},spendFood(n){if(this.food<n)return{ok:false};this.food-=n;return{ok:true};}};
   world.gameplay.farmVillages.cities=[];session.bots.push({game:foreign});session.revision++;
-  assert.ok(economy.buyTrain('farm','circle','coral').ok);assert.equal(foreign.logs,20);assert.equal(foreign.gold,49);
-  const rates=economy.resourcesAt('teal').rates;assert.ok(rates.gold>0);assert.ok(rates.resources<1);
-  until(economy,()=>economy.trains[0].state==='dwell');assert.equal(game.logs,39);assert.equal(game.gold,51);assert.equal(foreign.logs,20);
+  assert.ok(economy.buyTrain('farm','circle','coral').ok);assert.equal(foreign.logs,100);assert.equal(foreign.gold,49);
+  const rates=economy.resourcesAt('teal').rates;assert.ok(rates.gold>0);assert.ok(rates.resources<10);
+  until(economy,()=>economy.trains[0].state==='dwell');assert.equal(game.logs,190);assert.equal(game.gold,51);assert.equal(foreign.logs,100);
   const payment=economy.drainEvents().find(e=>e.type==='station-payment');assert.equal(payment.ownerId,'teal');assert.equal(payment.cityId,'own');
-  until(economy,()=>economy.trains[0].laps===1);assert.equal(foreign.logs,22);assert.equal(foreign.gold,49);assert.equal(treasury(economy),100);
+  until(economy,()=>economy.trains[0].laps===1);assert.equal(foreign.logs,120);assert.equal(foreign.gold,49);assert.equal(treasury(economy),100);
+});
+
+test('resource pickups require a whole ten-unit stock batch and cannot sell it twice',()=>{
+  for(const stock of [9,10]){
+    const {economy,game,session,world}=fixture(),foreign={ownerId:'coral',logs:stock,food:0,gold:50,population:0,
+      cities:[{id:'farm',ownerId:'coral',x:20,z:0,level:2,houseCount:6}],
+      spendLogs(amount){if(this.logs<amount)return{ok:false};this.logs-=amount;return{ok:true};},addLogs(amount){this.logs+=amount;return{ok:true};},
+      creditGold(amount){this.gold+=amount;return{ok:true};}};
+    world.gameplay.farmVillages.cities=[];session.bots.push({game:foreign});session.revision++;
+    assert.ok(economy.buyTrain('own','circle','teal').ok);assert.ok(economy.buyTrain('own','circle','teal').ok);
+    const batches=Math.floor(stock/10),rates=economy.resourcesAt('teal').rates;
+    assert.ok(Math.abs(rates.resources-(10+batches*20))<1e-8,'forecasts include only whole stock batches plus normal production');
+    assert.ok(Math.abs(economy.resourcesAt('coral').rates.resources+batches*10)<1e-8);
+    until(economy,()=>economy.trains.every(train=>train.state==='dwell'));
+    assert.equal(foreign.logs,stock-batches*10);assert.equal(foreign.gold,50+batches);
+    assert.equal(game.gold,50-batches);assert.equal(treasury(economy),100);
+    assert.equal(economy.trains.reduce((sum,train)=>sum+train.cargo.resources,0),batches*20);
+    const stats=economy.snapshot().stats;
+    assert.equal(stats.withdrawn.resources,batches*10);assert.equal(stats.minted.resources,batches*10);assert.equal(stats.goldRefunded,2-batches);
+    const pickups=economy.drainEvents().filter(event=>event.type==='pickup');assert.equal(pickups.length,batches);
+    if(batches)assert.deepEqual([pickups[0].amount,pickups[0].stockTaken,pickups[0].minted],[20,10,10]);
+  }
 });
 
 test('trains accelerate to five and decelerate before a full one-second station dwell',()=>{
@@ -228,7 +264,7 @@ test('traffic admission queues overlapping purchases and preserves their wallets
 
 test('no upkeep, passive Gold mint, or overnight production exists',()=>{
   const {economy,game}=fixture({population:0});economy.update(300);const before=economy.snapshot();economy.update(300);
-  assert.equal(game.gold,50);assert.equal(game.logs,40);assert.deepEqual(economy.snapshot().stats.produced,before.stats.produced);
+  assert.equal(game.gold,50);assert.equal(game.logs,200);assert.deepEqual(economy.snapshot().stats.produced,before.stats.produced);
   assert.equal(economy.resourcesAt('teal').resourceDebt,undefined);assert.equal(economy.snapshot().stats.upkeep,undefined);
   assert.equal(economy.snapshot().stats.goldPaid,0);assert.equal(economy.snapshot().stats.goldReserved,0);
 });
@@ -247,13 +283,13 @@ test('game adapters expose the same finite resources, food and Gold wallets',()=
   assert.equal(standalone.resourcesAt().gold,50);assert.deepEqual(game.resourcesAt(),economy.resourcesAt('teal'));
   economy.buyTrain('own','circle','teal');until(economy,()=>economy.trains[0].laps===1);
   assert.deepEqual(game.resourcesAt({x:500,z:500}),economy.resourcesAt('teal'));assert.equal(game.resourcesAt().food,14);assert.equal(game.resourcesAt().gold,49);
-  assert.equal(game.resourcesAt().resources,20);assert.equal(game.resourcesAt().wood,undefined);assert.equal(game.resourcesAt().metal,undefined);
+  assert.equal(game.resourcesAt().resources,100);assert.equal(game.resourcesAt().wood,undefined);assert.equal(game.resourcesAt().metal,undefined);
   const before=game.snapshot();assert.equal(game.spendGold(50).ok,false);assert.deepEqual(game.snapshot(),before);
 });
 
 test('production events describe the settlement and cosmetic worker trips cannot add feedback',()=>{
   const {economy}=fixture();economy.update(60);const events=economy.drainEvents(),own=events.filter(e=>e.ownerId==='teal');
-  assert.equal(own.length,1);assert.equal(own[0].type,'production');assert.deepEqual(own[0].resources,{resources:1,food:0,gold:0});
+  assert.equal(own.length,1);assert.equal(own[0].type,'production');assert.deepEqual(own[0].resources,{resources:10,food:0,gold:0});
   assert.equal(own[0].cityId,'own');assert.equal(own[0].time,60);assert.equal(own[0].workerId,undefined);
   economy.creditProduction('teal','resources',2,'trip');assert.deepEqual(economy.drainEvents(),[]);
 });
@@ -269,7 +305,7 @@ test('loop inspection exposes detached track portions, station positions and fin
 test('all queued trains that lose departure funds are removed safely in the same tick',()=>{
   let checks=0;const released=[];
   const trafficFactory=()=>({...freeTraffic(),canSpawn(){checks++;return false;},release(id){released.push(id);}});
-  const {economy,game}=fixture({trafficFactory});game.addLogs(60);
+  const {economy,game}=fixture({trafficFactory});game.addLogs(300);
   for(let i=0;i<3;i++)assert.equal(economy.buyTrain('own','circle','teal').ok,true);
   assert.equal(economy.trains.length,3);assert.ok(economy.trains.every(train=>train.state==='queued'&&!train.active));
   assert.equal(game.gold,50,'queued purchases have not reserved fares');const checked=checks;
@@ -277,14 +313,14 @@ test('all queued trains that lose departure funds are removed safely in the same
   assert.equal(checks,checked,'funds are checked before claiming a platform');assert.equal(economy.trains.length,0);
   const destroyed=economy.drainEvents();assert.equal(destroyed.length,3);assert.ok(destroyed.every(event=>event.type==='train-destroyed'));
   assert.equal(new Set(destroyed.map(event=>event.trainId)).size,3);assert.deepEqual(released,destroyed.map(event=>event.trainId));
-  const snapshot=economy.snapshot();assert.equal(snapshot.stats.trainsLost,3);assert.equal(snapshot.stats.trainSpent,60);assert.equal(snapshot.cities[0].trains,0);
-  assert.equal(game.logs,40);assert.equal(game.food,12);assert.equal(game.gold,0);assert.equal(economy.resourcesAt('teal').rates.gold,0);
+  const snapshot=economy.snapshot();assert.equal(snapshot.stats.trainsLost,3);assert.equal(snapshot.stats.trainSpent,300);assert.equal(snapshot.cities[0].trains,0);
+  assert.equal(game.logs,200);assert.equal(game.food,12);assert.equal(game.gold,0);assert.equal(economy.resourcesAt('teal').rates.gold,0);
   game.creditGold(50);economy.update(3);assert.equal(economy.trains.length,0);assert.equal(economy.drainEvents().length,0);assert.equal(released.length,3);
 });
 
 test('an unfunded returning train unloads, waits one second, then explodes and clears the visiting route',()=>{
   const length=120;
-  function owner(ownerId,cityId,gold){return {ownerId,logs:100,food:12,gold,population:0,cities:[{id:cityId,level:2,houseCount:6,x:0,z:0}],
+  function owner(ownerId,cityId,gold){return {ownerId,logs:500,food:12,gold,population:0,cities:[{id:cityId,level:2,houseCount:6,x:0,z:0}],
     spendLogs(n){if(this.logs<n)return{ok:false};this.logs-=n;return{ok:true};},addLogs(n){this.logs+=n;return{ok:true};},
     spendGold(n){if(this.gold<n)return{ok:false};this.gold-=n;return{ok:true};},creditGold(n){this.gold+=n;return{ok:true};},
     addFood(n){this.food+=n;return{ok:true};},spendFood(n){if(this.food<n)return{ok:false};this.food-=n;return{ok:true};}};}
@@ -297,7 +333,7 @@ test('an unfunded returning train unloads, waits one second, then explodes and c
   const bought=economy.buyTrain('a','circuit','teal');assert.equal(bought.ok,true);economy.update(22);assert.equal(economy.buyTrain('b','circuit','coral').ok,true);
   until(economy,()=>economy.trains[0].laps===1);const stopped=economy.trains[0],arrival=economy.elapsed;
   assert.equal(stopped.state,'dwell');assert.equal(stopped.active,true);assert.equal(stopped.escrowGold,0);assert.equal(stopped.stopCityId,'a');
-  assert.deepEqual(stopped.cargo,{resources:0,food:0});assert.ok(stopped.cars.every(car=>car.amount===0));assert.equal(a.logs,82,'the last cargo was saved before destruction');
+  assert.deepEqual(stopped.cargo,{resources:0,food:0});assert.ok(stopped.cars.every(car=>car.amount===0));assert.equal(a.logs,420,'the last cargo was saved before destruction');
   assert.equal(a.gold,0);assert.equal(treasury(economy),51);const events=economy.drainEvents();assert.equal(events.some(event=>event.type==='train-destroyed'),false);
   economy.update(0,{elapsedSeconds:arrival+.999});assert.equal(economy.trains.find(train=>train.id===bought.trainId).state,'dwell');assert.equal(economy.drainEvents().length,0);
   economy.update(0,{elapsedSeconds:arrival+1});assert.equal(economy.trains.some(train=>train.id===bought.trainId),false);
@@ -307,6 +343,6 @@ test('an unfunded returning train unloads, waits one second, then explodes and c
   assert.equal(a.gold,1,'the visitor reaches the now-clear station and pays the owner');assert.equal(economy.trains.length,1,'payment cannot revive the destroyed train');assert.equal(treasury(economy),51);
   until(economy,()=>economy.trains[0].laps>=1);
   const snapshots=economy.trains;assert.equal(treasury(economy),51);assert.equal(economy.snapshot().stats.trainsLost,1);
-  assert.equal(a.logs+b.logs+snapshots.reduce((sum,train)=>sum+train.cargo.resources,0),160+economy.snapshot().stats.minted.resources,'purchases consume goods and each successful pickup adds its explicit trade bonus');
+  assert.equal(a.logs+b.logs+snapshots.reduce((sum,train)=>sum+train.cargo.resources,0),800+economy.snapshot().stats.minted.resources,'purchases consume goods and each successful pickup adds its explicit trade bonus');
   assert.equal(economy.drainEvents().some(event=>event.type==='train-destroyed'),false);
 });

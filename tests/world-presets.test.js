@@ -23,7 +23,7 @@ test('normal and seeded launches open the four-team island match with the standa
     assert.equal(input.gameplay.match.players.length,16);assert.equal(input.gameplay.match.teams.length,4);
     assert.equal(input.gameplay.playerBots.length,15);assert.equal(input.gameplay.training,undefined);
     assert.equal(input.gameplay.startSeconds,0);assert.equal(input.gameplay.economy,'loops');
-    assert.deepEqual(input.gameplay.military,{enabled:true,startResources:40,startFood:12,startGold:50});
+    assert.deepEqual(input.gameplay.military,{enabled:true,startResources:200,startFood:12,startGold:50});
   }
 });
 
