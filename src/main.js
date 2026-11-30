@@ -31,6 +31,7 @@ import './style.css';
 import './settlement-hud.css';
 import './military-hud.css';
 import './match-hud.css';
+import './unit-selection-map.css';
 
 const canvas=document.querySelector('#world'),scene=new THREE.Scene(),mapScene=new THREE.Scene();
 const artCanvasDescription=canvas.getAttribute('aria-label');
@@ -59,7 +60,7 @@ let model,worldRoot,detail,trains=[],railway,life,authoring,mapWorld,surfaceShel
 let walker,walkingDetail,characterMarker,clockHands,walkSpawn,entryFrame=false,walkingMode=false,walkingBuffersReady=false;
 let settlement,localLighting,military,matchStartPending=false;
 function refreshCanvasCursor(){
-  const mode=settlement?.building?'build':walkingMode&&!walker?.overhead&&canvas.dataset.pointerLocked!=='false'?'hidden':'overview';
+  const mode=military?.selectingUnit?'overview':settlement?.building?'build':walkingMode&&!walker?.overhead&&canvas.dataset.pointerLocked!=='false'?'hidden':'overview';
   if(canvas.dataset.cursor!==mode)canvas.dataset.cursor=mode;
 }
 let transitionMapStart=0,renderedMapBlend=0;
@@ -102,8 +103,9 @@ const walkingInput=createWalkingInput(canvas,{isActive:()=>walkingMode||characte
   combat:()=>!!military?.matchMode,canLook:()=>!military?.modal&&!walker?.overhead,
   onLockChange:locked=>{canvas.dataset.pointerLocked=String(locked);refreshCanvasCursor();},
   onKey:event=>{
+    if(military?.selectingUnit)return true;
     if(model?.gameplay?.training&&['f','b','t','r','enter'].includes(event.key.toLowerCase()))return true;
-    if(military?.matchMode&&(military.modal||military.controlledUnit?.kind!=='soldier')&&['f','b'].includes(event.key.toLowerCase()))return true;
+    if(military?.matchMode&&(military.modal||!military.controlledUnit?.founder)&&['f','b'].includes(event.key.toLowerCase()))return true;
     if(military?.role==='tps'&&event.key.toLowerCase()==='t')return true;
     return settlement?.keyDown(event)??false;
   }});
@@ -279,7 +281,7 @@ async function loadWorld(input={}){
     mapWorld=nextMap;surfaceShell=nextShell;detailBase=nextBase;mapScene.add(mapWorld.root);scene.add(root);authoring=config;time=0;
     shaderReady=false;shaderJob=null;generationMs=generated.milliseconds;fitWorld();
     if(model.gameplay)settlement=createSettlementController({canvas,world:model,parent:root,mapParent:mapWorld.root,markerParent:scene,markerMapParent:mapScene,detail,getPlayer:()=>walker,
-      getPermissions:()=>({build:!model.gameplay?.training&&(!military?.matchMode||military.controlledUnit?.kind==='soldier'),strategy:!model.gameplay?.training&&military?.role!=='tps'}),
+      getPermissions:()=>({build:!model.gameplay?.training&&!military?.modal&&(!military?.matchMode||military.controlledUnit?.founder),strategy:!model.gameplay?.training&&military?.role!=='tps'}),
       onView:()=>{if(walkingMode)leaveWalking();else{enterWalking();walkingInput.requestLook();}},onClaimPointer:()=>view.claimPointer(),reducedMotion});
     walker=createWalkingPlayer(root,model,{getCollisionPlacements:()=>settlement?settlement.getCollisionPlacements():detail.getCollisionPlacements(),
       getCollisionTrains:()=>settlement?.getCollisionTrains()??[],getCollisionLines:()=>settlement?.railwayLines??model.lines,
@@ -299,9 +301,9 @@ async function loadWorld(input={}){
     if(walkSpawn)walkingDetail.update(walkSpawn,{visible:false});
     canvas.dataset.cities=String(model.cities.length);canvas.dataset.trains=String(trains.length);
     canvas.dataset.surface=surfaceFor(model)?'sphere':'plane';
-    if(model.gameplay?.training)canvas.setAttribute('aria-label','Combat testing battle. Keys 1–4 switch directly between infantry, tank, artillery and helicopter. Q opens the unit roster. WASD moves; mouse or arrow keys aim the crosshair; left click fires; E activates your unit ability. Hold right click for sights; artillery right click toggles elevated targeting from behind the gun. Space jumps and Shift runs as infantry. Tanks use W/S forward and reverse, A/D steering. Helicopters use Space to climb and Shift to descend or land. V switches between ground and overview. Both armies advance, fight and continuously respawn at their rear lines.');
+    if(model.gameplay?.training)canvas.setAttribute('aria-label','Combat testing battle. Keys 1–4 switch directly between infantry, tank, artillery and helicopter. Q opens the unit-selection map. WASD moves; mouse or arrow keys aim the crosshair; left click fires; E activates your unit ability. Hold right click for sights; artillery right click toggles elevated targeting from behind the gun. Space jumps and Shift runs as infantry. Tanks use W/S forward and reverse, A/D steering. Helicopters use Space to climb and Shift to descend or land. V switches between ground and overview. Both armies advance, fight and continuously respawn at their rear lines.');
     else if(settlement&&!military?.matchMode)canvas.setAttribute('aria-label','Railway settlement. V switches between your traveller and overview. WASD moves, Shift runs, Space jumps, and the mouse or arrow keys look around. E or left click harvests nearby trees or ore. B builds a house in front of you. Select tracks in overview to add trains; T plans a railway.');
-    else if(settlement)canvas.setAttribute('aria-label','Team match. V changes between field control and map command; Q chooses a unit. WASD moves, mouse or arrow keys aim the crosshair, left click fires, E activates your unit ability, F harvests, B builds, and Space jumps as infantry. Tanks use W/S forward and reverse, A/D steering. Helicopters use Space to climb and Shift to descend. Railway settlement. Explore on foot, build your town, and connect directed railway circuits. Select tracks in overview to add trains. Recruit infantry, tanks, artillery and helicopters with 1–4. Drag to select units in overview, then right-click to move or attack. Middle-drag or WASD moves the strategy camera.');
+    else if(settlement)canvas.setAttribute('aria-label','Team match. V changes between field control and map command; Q opens the unit-selection map. Your founder uses F or left click to harvest, and B to build. WASD moves, Space jumps, and Shift runs. Military units fire with left click and activate their ability with E; mouse or arrow keys aim the crosshair. Tanks use W/S forward and reverse, A/D steering. Helicopters use Space to climb and Shift to descend. Railway settlement. Explore on foot, build your town, and connect directed railway circuits. Select tracks in overview to add trains. Recruit infantry, tanks, artillery and helicopters with 1–4. Drag to select units in overview, then right-click to move or attack. Middle-drag or WASD moves the strategy camera.');
     else canvas.setAttribute('aria-label',artCanvasDescription);
     if(document.activeElement===document.body)canvas.focus({preventScroll:true});
     if(loopGameplay()){
@@ -384,6 +386,8 @@ function frame(now){
       if(!characterTransition.active)finishCharacterTransition();
     }else if(walkingMode){
       const input=walkingInput.sample(dt),swings=walker.stats.swings;
+      if(military?.modal)Object.assign(input,{forward:0,right:0,fire:false,aim:false,swing:false,jump:false,lookX:0,lookY:0,cancelFire:true});
+      else if(military?.controlledUnit?.founder)input.swing=input.swing||input.fire;
       const prepared=settlement?settlement.prepareInput(input):input;
       if(military?.matchMode){
         if(military.controlledUnit){
@@ -473,7 +477,9 @@ function frame(now){
     canvas.dataset.localLights=String(localLighting.stats.active);
     viewCpu=performance.now()-stamp;stamp=performance.now();
     renderer.info.reset();renderer.shadowMap.enabled=blend<.999;
-    compositor.render(scene,mapScene,activeCamera,blend);
+    // The tactical selector is a lightweight DOM map; its opaque surface
+    // replaces the 3D view without rendering an unseen battlefield beneath it.
+    if(!military?.selectingUnit)compositor.render(scene,mapScene,activeCamera,blend);
     renderCpu=performance.now()-stamp;
     metrics(now,interval,performance.now()-start);frames++;
     document.documentElement.dataset.ready='true';

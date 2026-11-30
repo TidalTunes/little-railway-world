@@ -17,6 +17,7 @@ export function createTpsCameraState(){
     update(unit,dt,input={},reducedMotion){
       if(reducedMotion!==undefined)motionReduced=!!reducedMotion;
       if(unit.id!==id){id=unit.id;kind=unit.kind;blend=top=fireHold=kick=rumble=rumbleTime=0;overhead=false;sequence=unit.shotSequence??0;}
+      if(unit.founder){blend=top=fireHold=kick=rumble=0;overhead=false;return{distance:3.25,height:.72,shoulder:0,fov:54,blend:0,top:0,overhead:false,recoil:0,yawKick:0,rumbleX:0,rumbleY:0,rumbleRoll:0};}
       if(unit.hp<=0)rumble=0;
       if(input.aimPressed&&kind==='artillery')overhead=!overhead;
       if((unit.shotSequence??0)!==sequence){sequence=unit.shotSequence??0;fireHold=.3;side=Math.sin(sequence*2.39996);kick=Math.min(.045,kick+({soldier:.007,tank:.026,artillery:.032,helicopter:0}[kind]??0));}

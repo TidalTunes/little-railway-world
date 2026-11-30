@@ -31,15 +31,40 @@ test('military purchases use the combat prices and refuse unavailable or unaffor
   const {hud,nodes,buys}=fixture();
   try{
     assert.equal(hud.buy('soldier'),false);assert.match(nodes.zone.textContent,/Spawn zone.*½ damage/);
-    for(const unit of MILITARY_PURCHASES){assert.equal(unit.resources,MILITARY_RULES[unit.kind].cost.resources);assert.equal(unit.food,MILITARY_RULES[unit.kind].cost.food);assert.equal(nodes[unit.kind].getAttribute('aria-keyshortcuts'),unit.key);}
-    hud.update({resources:20,food:0,available:true});assert.equal(nodes.soldier.disabled,true);assert.equal(nodes.tank.disabled,false);
-    nodes.soldier.dispatch('click');assert.deepEqual(buys,[]);assert.match(nodes.soldier.title,/Needs 1 more Food/);
+    for(const unit of MILITARY_PURCHASES){assert.equal(unit.resources,MILITARY_RULES[unit.kind].cost.resources);assert.equal(unit.food,MILITARY_RULES[unit.kind].cost.food);assert.equal(unit.cityLevel,MILITARY_RULES[unit.kind].cityLevel);assert.equal(nodes[unit.kind].getAttribute('aria-keyshortcuts'),unit.key);}
+    hud.update({resources:60,food:0,cityLevel:5,available:true});assert.equal(nodes.soldier.disabled,true);assert.equal(nodes.tank.disabled,true);
+    nodes.soldier.dispatch('click');assert.deepEqual(buys,[]);assert.match(nodes.soldier.title,/Needs 3 more Food/);
+    hud.update({resources:60,food:10,cityLevel:5,available:true});assert.equal(nodes.tank.disabled,false);
     nodes.tank.dispatch('click');assert.deepEqual(buys,['tank']);
-    hud.update({resources:1,food:1,available:true});assert.equal(hud.buy('soldier'),true);assert.equal(hud.buy('tank'),false);assert.equal(nodes.tank.disabled,true);assert.match(nodes.tank.title,/19 more Resources/);
-    hud.update({resources:100,food:100,available:false});assert.equal(hud.buy('helicopter'),false);assert.match(nodes.helicopter.title,/No spawn zone/);
-    hud.update({resources:100,food:100,available:false,disabledReason:'Changing view'});assert.match(nodes.tank.title,/Changing view/);assert.doesNotMatch(nodes.tank.title,/No spawn zone/);
-    hud.update({resources:100,food:100,visible:false});assert.equal(hud.buy('helicopter'),false);
+    hud.update({resources:5,food:3,cityLevel:5,available:true});assert.equal(hud.buy('soldier'),true);assert.equal(hud.buy('tank'),false);assert.equal(nodes.tank.disabled,true);assert.match(nodes.tank.title,/55 more Resources and 7 more Food/);
+    hud.update({resources:100,food:100,cityLevel:5,available:false});assert.equal(hud.buy('helicopter'),false);assert.match(nodes.helicopter.title,/No spawn zone/);
+    hud.update({resources:100,food:100,cityLevel:5,available:false,disabledReason:'Changing view'});assert.match(nodes.tank.title,/Changing view/);assert.doesNotMatch(nodes.tank.title,/No spawn zone/);
+    hud.update({resources:100,food:100,cityLevel:5,visible:false});assert.equal(hud.buy('helicopter'),false);
     assert.deepEqual(buys,['tank','soldier']);assert.equal(hud.buy('unknown'),false);
+  }finally{hud.dispose();}
+});
+
+test('city growth unlocks infantry, helicopters, tanks and artillery at their own milestones',()=>{
+  const {hud,nodes}=fixture();
+  try{
+    assert.deepEqual(MILITARY_PURCHASES.map(({kind,key,cityLevel,resources,food})=>({kind,key,cityLevel,resources,food})),[
+      {kind:'soldier',key:'1',cityLevel:2,resources:5,food:3},
+      {kind:'tank',key:'2',cityLevel:4,resources:60,food:10},
+      {kind:'artillery',key:'3',cityLevel:5,resources:80,food:15},
+      {kind:'helicopter',key:'4',cityLevel:3,resources:50,food:10},
+    ]);
+    for(const cityLevel of [0,1,2,3,4,5,1]){
+      hud.update({resources:100,food:100,available:true,cityLevel});
+      for(const unit of MILITARY_PURCHASES){
+        const locked=cityLevel<unit.cityLevel,button=nodes[unit.kind];
+        assert.equal(button.disabled,locked);assert.equal(button.dataset.locked,String(locked));assert.equal(hud.buy(unit.kind),!locked);
+        assert.equal(nodes[`${unit.kind}-requirement`].hidden,!locked);assert.equal(nodes[`${unit.kind}-cost`].hidden,locked);
+        assert.equal(nodes[`${unit.kind}-requirement`].textContent,`Level ${unit.cityLevel}`);
+        if(locked)assert.match(button.getAttribute('aria-label'),new RegExp(`City level ${unit.cityLevel} required`));
+        else assert.doesNotMatch(button.title,/required|Needs/);
+      }
+    }
+    hud.update({resources:100,food:100,available:true});assert.equal(hud.buy('soldier'),false,'missing city data must not unlock recruitment');
   }finally{hud.dispose();}
 });
 
@@ -48,7 +73,7 @@ test('portraits, selection and protection remain compact and update without repl
   try{
     hud.setPortraits({tank:'data:image/png;base64,AAA',soldier:'https://example.invalid/icon.png'});
     assert.equal(nodes['tank-portrait'].hidden,false);assert.equal(nodes['tank-portrait'].src,'data:image/png;base64,AAA');assert.equal(nodes['soldier-portrait'].hidden,true);
-    hud.update({resources:{resources:40,food:12},selectedCount:5,shieldedCount:2,counts:{tank:3,soldier:2},walking:false});
+    hud.update({resources:{resources:60,food:12},cityLevel:5,selectedCount:5,shieldedCount:2,counts:{tank:3,soldier:2},walking:false});
     assert.equal(nodes.selection.hidden,false);assert.equal(nodes.selected.textContent,'5 selected');assert.equal(nodes.protected.hidden,false);assert.match(nodes.protected.title,/2 units.*Half damage/);
     assert.equal(nodes['tank-count'].textContent,'3');assert.equal(nodes['tank-count'].hidden,false);assert.equal(nodes['artillery-count'].hidden,true);assert.equal(nodes.helicopter.disabled,false);
     hud.update({resources:40,food:12,selectedCount:0,counts:{},walking:true,feedback:'Spawn zone is full'});
@@ -59,7 +84,7 @@ test('portraits, selection and protection remain compact and update without repl
 
 test('unit button interactions stay out of world selection and disposal removes every listener',()=>{
   const {document,hud,nodes,buys}=fixture();let worldClicks=0;document.body.addEventListener('click',()=>worldClicks++);
-  hud.update({resources:100,food:100});nodes.artillery.dispatch('click');assert.equal(worldClicks,0);assert.deepEqual(buys,['artillery']);
+  hud.update({resources:100,food:100,cityLevel:5});nodes.artillery.dispatch('click');assert.equal(worldClicks,0);assert.deepEqual(buys,['artillery']);
   assert.equal(nodes.tank.dispatch('pointerdown').stopped,true);assert.equal(nodes.tank.dispatch('contextmenu').stopped,true);
   hud.dispose();hud.dispose();assert.equal(document.body.children.length,0);assert.equal(hud.buy('tank'),false);
   nodes.tank.dispatch('click');hud.update({resources:100,food:100});hud.setPortraits({tank:'data:image/png;base64,BBB'});assert.deepEqual(buys,['artillery']);
@@ -74,6 +99,7 @@ test('training portraits switch available fixtures without prices, counts or spa
     assert.equal(nodes.zone.hidden,true);assert.equal(nodes.selection.hidden,true);assert.equal(nodes.protected.hidden,true);
     for(const unit of MILITARY_PURCHASES){
       assert.equal(nodes[`${unit.kind}-cost`].hidden,true);assert.equal(nodes[`${unit.kind}-count`].hidden,true);
+      assert.equal(nodes[`${unit.kind}-requirement`].hidden,true);assert.equal(nodes[unit.kind].dataset.locked,'false');
       assert.match(nodes[unit.kind].getAttribute('aria-label'),/^Control /);assert.doesNotMatch(nodes[unit.kind].title,/Resources|Food|Recruit|spawn/);
     }
     assert.equal(nodes.tank.getAttribute('aria-pressed'),'true');assert.equal(nodes.soldier.getAttribute('aria-pressed'),'false');
@@ -89,7 +115,7 @@ test('update can enable training mode while a normal match retains recruitment r
   try{
     hud.update({training:true,counts:{artillery:1},controlledKind:'artillery'});assert.equal(hud.buy('artillery'),true);
     assert.equal(nodes.artillery.dataset.controlled,'true');assert.equal(nodes['artillery-cost'].hidden,true);
-    hud.update({training:false,resources:0,food:0,counts:{artillery:1}});
+    hud.update({training:false,resources:0,food:0,cityLevel:5,counts:{artillery:1}});
     assert.equal(hud.buy('artillery'),false);assert.equal(nodes.zone.hidden,false);assert.equal(nodes['artillery-cost'].hidden,false);
     assert.match(nodes.artillery.getAttribute('aria-label'),/^Recruit /);assert.equal(nodes.artillery.dataset.controlled,'false');assert.deepEqual(buys,['artillery']);
   }finally{hud.dispose();}

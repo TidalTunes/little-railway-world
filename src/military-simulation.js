@@ -10,10 +10,10 @@ import {walkingPlacementShapes,walkingRayDistance,walkingContact} from './walkin
 import {MILITARY_WEAPONS,MILITARY_MOTION,ARTILLERY_BALLISTICS,solveArtilleryFlight,militaryAngle,militaryApproach,militaryTurn,getMilitaryMuzzle,getMilitaryForward,getMilitaryLocalDirection} from './military-kinematics.js';
 
 const unitRules={
-  soldier:{name:'Infantry',resources:1,food:1,health:2,attack:.5,range:72,speed:3.2,interval:.15,accuracy:.76,airAccuracy:.20,splash:0,radius:.24,height:.65,projectile:'tracer',projectileSpeed:180,spread:.018,aimSpread:.00375},
-  tank:{name:'Tank',resources:20,food:0,health:28,attack:5,range:110,minRange:4.5,speed:9,interval:1.8,accuracy:.97,airAccuracy:.72,splash:1.6,radius:1.35,height:1.1,projectile:'shell',projectileSpeed:300},
-  artillery:{name:'Artillery',resources:20,food:0,health:12,attack:8,range:80,minRange:10,speed:1.35,interval:3.5,accuracy:.82,airAccuracy:.08,splash:3.8,radius:1.35,height:.9,projectile:'arc'},
-  helicopter:{name:'Helicopter',resources:20,food:0,health:12,attack:.35,range:75,speed:12,interval:.075,accuracy:.9,airAccuracy:.9,splash:0,radius:.9,height:.9,projectile:'tracer',projectileSpeed:220},
+  soldier:{name:'Infantry',cityLevel:2,resources:5,food:3,health:2,attack:.5,range:72,speed:3.2,interval:.15,accuracy:.76,airAccuracy:.20,splash:0,radius:.24,height:.65,projectile:'tracer',projectileSpeed:180,spread:.018,aimSpread:.00375},
+  tank:{name:'Tank',cityLevel:4,resources:60,food:10,health:28,attack:5,range:110,minRange:4.5,speed:9,interval:1.8,accuracy:.97,airAccuracy:.72,splash:1.6,radius:1.35,height:1.1,projectile:'shell',projectileSpeed:300},
+  artillery:{name:'Artillery',cityLevel:5,resources:80,food:15,health:12,attack:8,range:80,minRange:10,speed:1.35,interval:3.5,accuracy:.82,airAccuracy:.08,splash:3.8,radius:1.35,height:.9,projectile:'arc'},
+  helicopter:{name:'Helicopter',cityLevel:3,resources:50,food:10,health:12,attack:.35,range:75,speed:12,interval:.075,accuracy:.9,airAccuracy:.9,splash:0,radius:.9,height:.9,projectile:'tracer',projectileSpeed:220},
 };
 export const MILITARY_RULES=Object.freeze({step:1/20,maxUnits:2048,maxProjectiles:2048,maxPerOwner:160,hoverHeight:5,flight:Object.freeze({minHeight:0,maxHeight:20,waterClearance:1.5,speed:3,acceleration:8,braking:10}),spawnWidth:7,shieldMultiplier:.5,botAttackDelay:45,
   ...Object.fromEntries(Object.entries(unitRules).map(([kind,value])=>[kind,Object.freeze({...value,cost:Object.freeze({resources:value.resources,food:value.food})})]))});
@@ -44,9 +44,9 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     }
     for(const id of crushedScenery)if(!present.has(id))crushedScenery.delete(id);
   }
-  function tankCanCrush(unit,other){return unit.kind==='tank'&&other.kind==='soldier'&&!allied(unit.ownerId,other.ownerId);}
+  function tankCanCrush(unit,other){return unit.kind==='tank'&&other.kind==='soldier'&&!other.founder&&!allied(unit.ownerId,other.ownerId);}
   function movementBlockedBy(unit,other){
-    if(other===unit||other.hp<=0||tankCanCrush(unit,other))return false;
+    if(other===unit||unit.founder||other.founder||other.hp<=0||tankCanCrush(unit,other))return false;
     const air=unit.kind==='helicopter',otherAir=other.kind==='helicopter';
     return air||otherAir?unit.y<other.y+unitRules[other.kind].height+.12&&unit.y+unitRules[unit.kind].height+.12>other.y:true;
   }
@@ -113,12 +113,17 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   function shielded(unit){return zones.some(zone=>allied(zone.ownerId,unit.ownerId)&&distance(zone,unit)<=zone.outerRadius);}
   function team(ownerId){return world.players?.find(p=>p.id===ownerId)??ownerId;}
   function accountBalance(account){const totals=account.resourcesAt?.({x:0,z:0});return{resources:totals?.resources??account.logs??0,food:totals?.food??account.food??0};}
-  function occupied(point,radius,air){return spatial.query(point,radius+2).some(u=>(u.kind==='helicopter')===air&&distance(point,u)<radius+u.radius+.18);}
+  function occupied(point,radius,air){return spatial.query(point,radius+2).some(u=>!u.founder&&(u.kind==='helicopter')===air&&distance(point,u)<radius+u.radius+.18);}
+  const cityLevel=city=>Math.max(0,Math.min(5,Math.floor(city.level??(city.population??city.houseCount??city.houses?.length??0)/3)));
+  const recruitmentCities=ownerId=>(getCities()??[]).filter(city=>city.ownerId===ownerId&&!city.outpost&&!city.neutral&&!city.village&&finitePoint(city));
+  function recruitmentLevel(ownerId){return recruitmentCities(ownerId).reduce((level,city)=>Math.max(level,cityLevel(city)),0);}
   function buy(ownerId,kind){
     if(disposed)return{ok:false,code:'disposed'};const spec=unitRules[kind];if(!spec)return{ok:false,code:'invalid-unit'};
     if(match.player(ownerId)?.role==='tps')return{ok:false,code:'role-restricted'};
-    if(units.length>=MILITARY_RULES.maxUnits||units.filter(u=>u.ownerId===ownerId).length>=MILITARY_RULES.maxPerOwner)return{ok:false,code:'unit-limit'};
-    refresh();const zone=zones.find(z=>z.ownerId===ownerId);if(!zone)return{ok:false,code:'no-city'};
+    if(units.length>=MILITARY_RULES.maxUnits||units.filter(u=>u.ownerId===ownerId&&!u.founder).length>=MILITARY_RULES.maxPerOwner)return{ok:false,code:'unit-limit'};
+    refresh();const cities=recruitmentCities(ownerId),currentLevel=recruitmentLevel(ownerId);if(!cities.length)return{ok:false,code:'no-city'};
+    if(currentLevel<spec.cityLevel)return{ok:false,code:'city-level-required',requiredLevel:spec.cityLevel,currentLevel};
+    const city=cities.find(city=>cityLevel(city)>=spec.cityLevel),zone=getMilitarySpawnZone(city);
     const account=getAccount(ownerId);if(!account)return{ok:false,code:'no-account'};const balance=accountBalance(account),cost={resources:spec.resources,food:spec.food};
     if(balance.resources<cost.resources||balance.food<cost.food)return{ok:false,code:'not-enough-resources',cost,missing:{resources:Math.max(0,cost.resources-balance.resources),food:Math.max(0,cost.food-balance.food)}};
     const air=kind==='helicopter';let point=null;grid();
@@ -144,7 +149,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   }
   function spawnPlayer(playerId,{respawn=false}={}){
     const player=match.player(playerId);if(!player)return{ok:false,code:'unknown-player'};
-    const existing=lookup.get(player.avatarId);if(existing?.hp>0)return{ok:true,unit:existing,existing:true};
+    const existing=lookup.get(player.avatarId);if(existing?.hp>0){if(respawn){const result=possess(playerId,existing.id);return{...result,existing:true};}return{ok:true,unit:existing,existing:true};}
     if(units.length>=MILITARY_RULES.maxUnits)return{ok:false,code:'unit-limit'};
     const safeCity=respawn?(zones.find(z=>z.ownerId===playerId)??zones.find(z=>allied(z.ownerId,playerId))):null;
     const origin=safeCity??player.spawn??zones.find(z=>z.ownerId===playerId);if(!finitePoint(origin))return{ok:false,code:'no-spawn'};
@@ -153,7 +158,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     for(let attempt=0;!point&&attempt<80;attempt++){const a=attempt*2.399963229728653,r=.7*Math.sqrt(attempt+1),candidate=offset(origin,Math.sin(a)*r,Math.cos(a)*r);if(navigation.clear(candidate,unitRules.soldier.radius,false)&&!occupied(candidate,unitRules.soldier.radius,false))point=candidate;}
     if(!point)return{ok:false,code:'spawn-blocked'};
     const result=createUnit(playerId,'soldier',point,undefined,surfaceHeading(world,origin.x,origin.z,origin.heading??0));
-    result.unit.avatarPlayerId=playerId;if(training?.battle&&finitePoint(training.playerGoal))result.unit.trainingGoal={...training.playerGoal};match.setAvatar(playerId,result.unit.id);possess(playerId,result.unit.id);return result;
+    result.unit.founder=!training;result.unit.avatarPlayerId=playerId;if(training?.battle&&finitePoint(training.playerGoal))result.unit.trainingGoal={...training.playerGoal};match.setAvatar(playerId,result.unit.id);possess(playerId,result.unit.id);return result;
   }
   function controlledUnit(playerId){return lookup.get(match.player(playerId)?.unitId)??null;}
   function syncPlayerAvatar(playerId,pose){
@@ -175,11 +180,11 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const unit=controlledUnit(playerId);if(unit)controlBonus(unit,enabled&&!unit.botDriver);return{ok:true,unit};
   }
   function abilityState(playerId){
-    const unit=controlledUnit(playerId);if(!unit||unit.hp<=0)return null;const spec=MILITARY_ABILITIES[unit.kind],remaining=unit.abilityReadyAt>elapsed+1e-8?unit.abilityReadyAt-elapsed:0,activeRemaining=unit.abilityActiveUntil>elapsed+1e-8?unit.abilityActiveUntil-elapsed:0;
+    const unit=controlledUnit(playerId);if(!unit||unit.founder||unit.hp<=0)return null;const spec=MILITARY_ABILITIES[unit.kind],remaining=unit.abilityReadyAt>elapsed+1e-8?unit.abilityReadyAt-elapsed:0,activeRemaining=unit.abilityActiveUntil>elapsed+1e-8?unit.abilityActiveUntil-elapsed:0;
     return{kind:unit.kind,name:spec.name,description:spec.description,duration:spec.duration??0,cooldown:spec.cooldown,remaining,activeRemaining,armed:unit.abilityArmed,ready:unit.humanControlled&&remaining<=0&&activeRemaining<=0&&!unit.abilityArmed,enabled:unit.humanControlled};
   }
   function activateAbility(playerId){
-    const unit=controlledUnit(playerId);if(!unit||unit.hp<=0||!unit.humanControlled||unit.botDriver)return{ok:false,code:'not-controlled'};
+    const unit=controlledUnit(playerId);if(!unit||unit.founder||unit.hp<=0||!unit.humanControlled||unit.botDriver)return{ok:false,code:'not-controlled'};
     const state=abilityState(playerId);if(!state.ready)return{ok:false,code:'ability-cooldown',...state};
     const spec=MILITARY_ABILITIES[unit.kind];if(unit.kind==='helicopter'&&projectileLoad()+spec.rounds>MILITARY_RULES.maxProjectiles)return{ok:false,code:'projectile-limit'};
     unit.abilityReadyAt=elapsed+spec.cooldown;
@@ -190,7 +195,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     event({type:'ability',unitId:unit.id,ownerId:unit.ownerId,kind:unit.kind,...abilityState(playerId)});return{ok:true,...abilityState(playerId)};
   }
   function release(playerId){const unit=controlledUnit(playerId),result=match.release(playerId);directInputs.delete(playerId);humanControllers.delete(playerId);if(unit){controlBonus(unit,false);unit.triggerQueuedUntil=0;unit.controlledBy=null;unit.botDriver=false;unit.botDriveGoal=null;unit.speed=unit.driveSpeed=0;unit.velocityX=unit.velocityZ=0;}return result;}
-  function possess(playerId,unitId,options={}){const unit=lookup.get(unitId),previous=controlledUnit(playerId),result=match.possess(playerId,unit);if(!result.ok)return result;
+  function possess(playerId,unitId,options={}){const unit=lookup.get(unitId);if(unit?.founder&&unit.ownerId!==playerId)return{ok:false,code:'not-authorized'};const previous=controlledUnit(playerId),result=match.possess(playerId,unit);if(!result.ok)return result;
     if(previous&&previous!==unit){controlBonus(previous,false);previous.triggerQueuedUntil=0;previous.controlledBy=null;previous.botDriver=false;}
     if(options.human!==undefined){if(options.human)humanControllers.add(playerId);else humanControllers.delete(playerId);}
     unit.triggerQueuedUntil=0;match.player(playerId).respawnAt=null;trainingPlayerRespawns.delete(playerId);directInputs.delete(playerId);unit.controlledBy=playerId;unit.botDriver=false;controlBonus(unit,humanControllers.has(playerId));unit.botDriveGoal=null;unit.order=null;unit.path=[];unit.goal=null;unit.targetId=null;unit.shotPlan=null;unit.speed=unit.driveSpeed=0;return{...result,unit};}
@@ -203,7 +208,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     // most of a long reload must not produce an unexpected delayed shot.
     const triggerGrace=(unit.kind==='tank'||unit.kind==='artillery')?.8:.15;
     if(input.cancelFire)unit.triggerQueuedUntil=0;
-    else if(input.fire&&!previous?.fire&&unit.nextShotAt<=elapsed+.15)unit.triggerQueuedUntil=elapsed+triggerGrace;
+    else if(!unit.founder&&input.fire&&!previous?.fire&&unit.nextShotAt<=elapsed+.15)unit.triggerQueuedUntil=elapsed+triggerGrace;
     directInputs.set(playerId,{forward:clamp(Number(input.forward)||0,-1,1),right:clamp(Number(input.right)||0,-1,1),vertical:clamp(Number.isFinite(input.vertical)?input.vertical:Number(!!input.jump)-Number(!!input.sprint),-1,1),
       aimYaw:Number.isFinite(input.aimYaw??input.yaw)?(input.aimYaw??input.yaw):controlledUnit(playerId).heading,
       aimPitch:Number.isFinite(input.aimPitch??input.pitch)?(input.aimPitch??input.pitch):0,
@@ -218,7 +223,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
       if(body.cameraOnly||body.support)continue;const radius=(body.radius??Math.hypot(body.width,body.depth)*.5)+Math.hypot(body.x,body.z);if(Number.isFinite(radius))flightBodies.insert(body,item,radius);
     }}
     if(walkingContact(world,flightBodies.query(point,unit.radius),point,y,unit.radius,1.1,flightContact))return false;
-    return !spatial.query(point,unit.radius+2).some(other=>other!==unit&&other.hp>0&&y<other.y+unitRules[other.kind].height+.1&&y+1.1>other.y&&distance(other,point)<unit.radius+other.radius+.035);
+    return !spatial.query(point,unit.radius+2).some(other=>other!==unit&&!other.founder&&other.hp>0&&y<other.y+unitRules[other.kind].height+.1&&y+1.1>other.y&&distance(other,point)<unit.radius+other.radius+.035);
   }
   function overWater(ground){return ground.type==='water'||ground.type==='ocean';}
   function flightFloor(point,ground=surfaceAt(point.x,point.z)){return overWater(ground)?Math.max(0,ground.height)+MILITARY_RULES.flight.waterClearance:ground.height+MILITARY_RULES.flight.minHeight;}
@@ -319,7 +324,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   function directHit(unit,muzzle,forward,travel){
     const spec=unitRules[unit.kind];let target=null;
     for(const enemy of spatial.query(unit,spec.range+2)){
-      if(enemy.hp<=0||allied(unit.ownerId,enemy.ownerId))continue;
+      if(enemy.founder||enemy.hp<=0||allied(unit.ownerId,enemy.ownerId))continue;
       const range=distance(unit,enemy);if(range<(spec.minRange??0)||range>spec.range+2)continue;
       const relative=localPoint(unit,enemy,enemy.y+unitRules[enemy.kind].height*.5),rx=enemy.radius+.06,ry=unitRules[enemy.kind].height*.5+.06;
       const vx=(muzzle.x-relative.x)/rx,vy=(muzzle.y-relative.y)/ry,vz=(muzzle.z-relative.z)/rx,dx=forward.x/rx,dy=forward.y/ry,dz=forward.z/rx;
@@ -341,6 +346,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     return{aimAt,solution,target,valid,shot:{arcHeight,forward,to:{x:muzzle.x+forward.x/flat*horizontal,z:muzzle.z+forward.z/flat*horizontal}}};
   }
   function manualAim(unit,input,dt){
+    if(unit.founder){unit.aimYaw=unit.elevation=0;unit.triggerQueuedUntil=0;return;}
     const trigger=input.fire||elapsed<(unit.triggerQueuedUntil??0);
     const weapon=MILITARY_WEAPONS[unit.kind],aimAt=inputAimPoint(unit,input);let solution=aimAt?weaponSolution(unit,aimAt):null;
     if(weapon.fixed){
@@ -362,7 +368,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const plan=manualShot(unit,input,{spread:true});if(plan.valid)shoot(unit,plan.target,plan.shot,true);else unit.triggerQueuedUntil=0;
   }
   function aimPreview(playerId,{pose}={}){
-    const controlled=controlledUnit(playerId);if(!controlled||controlled.hp<=0)return null;
+    const controlled=controlledUnit(playerId);if(!controlled||controlled.founder||controlled.hp<=0)return null;
     const input=directInputs.get(playerId)??{aimYaw:controlled.heading,aimPitch:0};
     const unit={...controlled,...pose};
     if(unit.kind==='artillery'){
@@ -379,9 +385,9 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   function command(ownerId,ids,order){
     if(disposed||!Array.isArray(ids)||!['move','attack','stop'].includes(order?.type))return{ok:false,code:'invalid-order'};
     if(match.player(ownerId)?.role==='tps')return{ok:false,code:'role-restricted'};
-    const selected=[...new Set(ids)].map(id=>lookup.get(id)).filter(u=>u?.ownerId===ownerId&&u.hp>0&&!match.controller(u.id));if(!selected.length)return{ok:false,code:'no-units'};
+    const selected=[...new Set(ids)].map(id=>lookup.get(id)).filter(u=>u?.ownerId===ownerId&&!u.founder&&u.hp>0&&!match.controller(u.id));if(!selected.length)return{ok:false,code:'no-units'};
     if(order.type==='move'&&!finitePoint(order))return{ok:false,code:'invalid-target'};
-    const enemy=order.type==='attack'?lookup.get(order.targetId):null;if(order.type==='attack'&&(!enemy||allied(enemy.ownerId,ownerId)))return{ok:false,code:'invalid-target'};
+    const enemy=order.type==='attack'?lookup.get(order.targetId):null;if(order.type==='attack'&&(!enemy||enemy.founder||allied(enemy.ownerId,ownerId)))return{ok:false,code:'invalid-target'};
     const columns=Math.ceil(Math.sqrt(selected.length)),spacing=selected.some(u=>u.kind!=='soldier')?3:.85;
     let accepted=0;selected.forEach((unit,index)=>{
       let destination=null;if(order.type==='move'){destination=navigation.nearest(offset(order,(index%columns-(Math.min(columns,selected.length)-1)/2)*spacing,(Math.floor(index/columns)-(Math.ceil(selected.length/columns)-1)/2)*spacing),unit.radius,unit.kind==='helicopter',6,unit.kind==='tank');if(!destination)return;}
@@ -391,12 +397,12 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
       unit.path=[];unit.pathIndex=0;unit.goal=null;unit.targetId=enemy?.id??null;unit.nextRouteAt=elapsed;unit.nextTargetAt=elapsed;unit.routeFailures=0;unit.shotPlan=null;unit.standOffTargetId=null;
     });return accepted?{ok:true,count:accepted}:{ok:false,code:'blocked-target'};
   }
-  function nearestEnemy(unit){const spec=unitRules[unit.kind];let best=null,d2=spec.range**2;
-    for(const other of spatial.query(unit,spec.range)){stats.targetChecks++;if(allied(other.ownerId,unit.ownerId)||other.hp<=0)continue;
+  function nearestEnemy(unit){if(unit.founder)return null;const spec=unitRules[unit.kind];let best=null,d2=spec.range**2;
+    for(const other of spatial.query(unit,spec.range)){stats.targetChecks++;if(other.founder||allied(other.ownerId,unit.ownerId)||other.hp<=0)continue;
       const sq=distance(unit,other)**2+(unit.y-other.y)**2;if(sq<d2&&sq>=(spec.minRange??0)**2&&weaponSolution(unit,other).valid){d2=sq;best=other;}}
     return best;
   }
-  function inRange(unit,target){const spec=unitRules[unit.kind],range=Math.hypot(distance(unit,target),unit.y-target.y);return range<=spec.range&&range>=(spec.minRange??0)&&weaponSolution(unit,target).valid;}
+  function inRange(unit,target){if(unit.founder||target.founder)return false;const spec=unitRules[unit.kind],range=Math.hypot(distance(unit,target),unit.y-target.y);return range<=spec.range&&range>=(spec.minRange??0)&&weaponSolution(unit,target).valid;}
   function weaponSolution(unit,target,offset={x:0,y:0,z:0}){
     const weapon=MILITARY_WEAPONS[unit.kind],relative=localPoint(unit,target,target.y+(unitRules[target.kind]?.height??0)*.55),to={x:relative.x+offset.x,y:relative.y+offset.y,z:relative.z+offset.z};
     if(weapon.fixed){
@@ -522,16 +528,16 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     unit.lastShotAt=elapsed;unit.triggerQueuedUntil=0;const interval=spec.interval/(unit.kind==='soldier'&&unit.abilityActiveUntil>elapsed?MILITARY_ABILITIES.soldier.attackRate:1);
     unit.nextShotAt=(elapsed-unit.nextShotAt<interval?unit.nextShotAt:elapsed)+interval;unit.shotPlan=null;
   }
-  function damage(unit,amount,{ignoreShield=false,cause}={}){const reduced=!ignoreShield&&shielded(unit),armored=ramActive(unit),applied=amount*(reduced?MILITARY_RULES.shieldMultiplier:1)*(armored?MILITARY_ABILITIES.tank.damageMultiplier:1);unit.hp=Math.max(0,unit.hp-applied);stats.damage+=applied;if(reduced||armored)stats.shieldedDamage+=amount-applied;
+  function damage(unit,amount,{ignoreShield=false,cause}={}){if(unit.founder)return;const reduced=!ignoreShield&&shielded(unit),armored=ramActive(unit),applied=amount*(reduced?MILITARY_RULES.shieldMultiplier:1)*(armored?MILITARY_ABILITIES.tank.damageMultiplier:1);unit.hp=Math.max(0,unit.hp-applied);stats.damage+=applied;if(reduced||armored)stats.shieldedDamage+=amount-applied;
     event({type:'damage',unitId:unit.id,amount:applied,shielded:reduced,armored,...(cause?{cause}:{})});if(unit.hp<=0&&unit.active){controlBonus(unit,false);unit.active=false;stats.kills++;event({type:'destroyed',unitId:unit.id,kind:unit.kind,ownerId:unit.ownerId,position:{x:unit.x,y:unit.y,z:unit.z},heading:unit.heading,aimYaw:unit.aimYaw,groundY:unit.groundY??surfaceAt(unit.x,unit.z).height,...(cause?{cause}:{})});}}
   function resolveImpact(shot,position=shot.position,{terminal=true,directTarget=null,flightProgress}={}){
     let hits=0;
     if(shot.splash>0){for(const target of spatial.query(position,shot.splash+1)){
-      if(target.hp<=0||allied(target.ownerId,shot.ownerId))continue;const range=Math.hypot(distance(target,position),target.y+unitRules[target.kind].height*.55-position.y);
+      if(target.founder||target.hp<=0||allied(target.ownerId,shot.ownerId))continue;const range=Math.hypot(distance(target,position),target.y+unitRules[target.kind].height*.55-position.y);
       if(range<=shot.splash+target.radius*.35){const direct=target===directTarget||shot.hit&&target.id===shot.targetId&&Math.hypot(distance(target,position)/(target.radius+.08),(target.y+unitRules[target.kind].height*.5-position.y)/(unitRules[target.kind].height*.5+.08))<=1;
         damage(target,direct?shot.attack:Math.max(1,Math.round(shot.attack*(1-.55*clamp(range/shot.splash,0,1)))));hits++;}
     }}else{
-      const target=directTarget??lookup.get(shot.targetId);if((shot.hit||directTarget)&&target?.hp>0&&!allied(target.ownerId,shot.ownerId)&&(directTarget||Math.hypot(distance(target,position),target.y+unitRules[target.kind].height*.5-position.y)<target.radius+.8)){damage(target,shot.attack);hits++;}
+      const target=directTarget??lookup.get(shot.targetId);if((shot.hit||directTarget)&&target?.hp>0&&!target.founder&&!allied(target.ownerId,shot.ownerId)&&(directTarget||Math.hypot(distance(target,position),target.y+unitRules[target.kind].height*.5-position.y)<target.radius+.8)){damage(target,shot.attack);hits++;}
     }
     stats.hits+=hits;event({type:'impact',projectileId:shot.projectileId,projectile:shot.projectile,ability:shot.ability,kind:shot.kind,position,localPosition:localPoint(shot.surfaceOrigin,position,position.y),splash:shot.splash,hit:hits>0,terminal,...(flightProgress!==undefined?{flightProgress}:{})});
   }
@@ -539,7 +545,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     const dx=to.x-from.x,dy=to.y-from.y,dz=to.z-from.z,length=Math.hypot(dx,dy,dz),center=chartPoint(shot.surfaceOrigin,{x:(from.x+to.x)*.5,y:(from.y+to.y)*.5,z:(from.z+to.z)*.5}),contacts=[];
     if(length<1e-9)return contacts;
     for(const target of spatial.query(center,length*.5+2)){
-      if(target.hp<=0||allied(shot.ownerId,target.ownerId)||shot.hitIds.has(target.id))continue;
+      if(target.founder||target.hp<=0||allied(shot.ownerId,target.ownerId)||shot.hitIds.has(target.id))continue;
       if(shot.ability==='piercing'&&distance(shot.surfaceOrigin,target)<unitRules.tank.minRange)continue;
       const p=localPoint(shot.surfaceOrigin,target,target.y+unitRules[target.kind].height*.5),rx=target.radius+.06,ry=unitRules[target.kind].height*.5+.06;
       const vx=(from.x-p.x)/rx,vy=(from.y-p.y)/ry,vz=(from.z-p.z)/rx,sx=dx/rx,sy=dy/ry,sz=dz/rx,a=sx*sx+sy*sy+sz*sz,b=vx*sx+vy*sy+vz*sz,c=vx*vx+vy*vy+vz*vz-1,discriminant=b*b-a*c;
@@ -611,6 +617,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     unit.blockedFor=0;const actual=distance(unit,next),from={x:unit.x,y:unit.y,z:unit.z};unit.x=next.x;unit.z=next.z;if(!air)unit.y=surfaceAt(unit.x,unit.z).height;if(unit.kind==='tank')crushAlongTankPath(unit,from,next);return actual>.001;
   }
   function aim(unit,target,dt){
+    if(unit.founder){unit.targetId=null;unit.shotPlan=null;return;}
     const weapon=MILITARY_WEAPONS[unit.kind];
     if(weapon.fixed){
       unit.aimYaw=unit.elevation=0;if(!target){unit.shotPlan=null;const forward=unit.velocityX*Math.sin(unit.heading)+unit.velocityZ*Math.cos(unit.heading);unit.pitch=militaryApproach(unit.pitch,clamp(forward/unitRules.helicopter.speed*.16,-.12,.16)*flightAttitude(unit),weapon.bodyPitchRate*dt);return;}
@@ -629,23 +636,30 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
   }
   function driveTpsBot(ownerId,bot){
     let unit=controlledUnit(ownerId);
-    if(!unit){const avatar=lookup.get(match.player(ownerId)?.avatarId),available=avatar?.hp>0&&!match.controller(avatar.id)?avatar:units.find(u=>u.hp>0&&allied(u.ownerId,ownerId)&&!match.controller(u.id));
-      if(available){possess(ownerId,available.id);unit=available;}else{const player=match.player(ownerId);player.respawnAt??=elapsed+5;return;}}
+    if(!unit||unit.founder){const available=units.find(u=>!u.founder&&u.hp>0&&allied(u.ownerId,ownerId)&&!match.controller(u.id));
+      if(available){possess(ownerId,available.id);unit=available;}else{if(unit?.founder){unit.botDriver=false;unit.botDriveGoal=null;}else{const player=match.player(ownerId);player.respawnAt??=elapsed+5;}return;}}
     unit.botDriver=true;controlBonus(unit,false);if(elapsed<(bot.nextDriveOrder??0))return;bot.nextDriveOrder=elapsed+4;
     const target=(getCities()??[]).filter(c=>match.player(c.ownerId)&&!c.outpost&&!c.neutral&&!c.village&&(c.houseCount??3)>=3&&!allied(c.ownerId,ownerId)).reduce((best,city)=>!best||distance(unit,city)<distance(unit,best)?city:best,null);
     unit.botDriveGoal=target?{x:target.x,z:target.z}:null;
   }
   function updateBots(){if(training)return;const owners=typeof botOwners==='function'?botOwners():botOwners;
-    const roster=owners??[],armies=new Map();for(const unit of units){let army=armies.get(unit.ownerId);if(!army)armies.set(unit.ownerId,army=[]);if(!match.controller(unit.id))army.push(unit);}
+    const roster=owners??[],armies=new Map();for(const unit of units){if(unit.founder)continue;let army=armies.get(unit.ownerId);if(!army)armies.set(unit.ownerId,army=[]);if(!match.controller(unit.id))army.push(unit);}
     for(let b=0;b<Math.min(8,roster.length);b++){const ownerId=roster[botCursor++%roster.length];let bot=bots.get(ownerId);if(!bot){bot={nextBuy:.45+random()*.35,nextOrder:MILITARY_RULES.botAttackDelay+random()*9,sequence:0,spent:0};bots.set(ownerId,bot);}
       if(match.player(ownerId)?.role==='tps'){driveTpsBot(ownerId,bot);continue;}
-      const army=armies.get(ownerId)??[],city=(getCities()??[]).find(c=>c.ownerId===ownerId&&!c.outpost&&(c.level??Math.floor((c.houseCount??0)/3))>=2),ready=!match.players.length||!!city;
-      if(ready&&elapsed>=bot.nextBuy&&army.length<10&&bot.spent<55){bot.nextBuy=elapsed+.45+random()*.15;const vehicles=['tank','artillery','helicopter'],choice=seedHash(ownerId)%3,mix=[vehicles[choice],'soldier',vehicles[(choice+1)%3],'soldier','soldier','soldier','soldier','soldier'];let kind=mix[bot.sequence%mix.length];if(bot.spent+unitRules[kind].resources>55)kind='soldier';const balance=getAccount(ownerId)?accountBalance(getAccount(ownerId)):{resources:0,food:0};
-        const reserve=match.players.length&&(balance.resources<unitRules[kind].resources+8||balance.food<unitRules[kind].food+2),result=reserve?{ok:false}:buy(ownerId,kind);if(result.ok){bot.sequence++;bot.spent+=result.cost.resources;}else bot.nextBuy=elapsed+10;}
+      const army=armies.get(ownerId)??[],level=recruitmentLevel(ownerId);
+      if(level>=2&&elapsed>=bot.nextBuy&&army.length<10){
+        bot.nextBuy=elapsed+1.5+random()*.5;
+        const vehicles=['tank','artillery','helicopter'],choice=seedHash(ownerId)%3,mix=[vehicles[choice],'soldier',vehicles[(choice+1)%3],'soldier','soldier',vehicles[(choice+2)%3],'soldier','soldier'].filter(kind=>unitRules[kind].cityLevel<=level),kind=mix[bot.sequence%mix.length];
+        const account=getAccount(ownerId),balance=account?accountBalance(account):{resources:0,food:0},spec=unitRules[kind];
+        // Preserve construction reserves, but allow the next unlocked vehicle
+        // to be saved for: a lifetime spending cap would stall mature cities.
+        const reserve=balance.resources<spec.resources+8||balance.food<spec.food+2,result=reserve?{ok:false}:buy(ownerId,kind);
+        if(result.ok){bot.sequence++;bot.spent+=result.cost.resources;}else bot.nextBuy=elapsed+5;
+      }
       if(elapsed<bot.nextOrder||!army.length)continue;bot.nextOrder=elapsed+8+random()*4;
       if(match.players.length){const origin=zones.find(z=>z.ownerId===ownerId)??army[0],target=(getCities()??[]).filter(c=>match.player(c.ownerId)&&!c.outpost&&!c.neutral&&!c.village&&(c.houseCount??3)>=3&&!allied(c.ownerId,ownerId)).reduce((best,city)=>!best||distance(origin,city)<distance(origin,best)?city:best,null);
         if(target){command(ownerId,army.map(u=>u.id),{type:'move',x:target.x,z:target.z});continue;}}
-      const own=zones.find(z=>z.ownerId===ownerId),enemyUnits=units.filter(u=>!allied(u.ownerId,ownerId)&&u.hp>0),enemy=enemyUnits.sort((a,b)=>distance(own??army[0],a)-distance(own??army[0],b))[0];
+      const own=zones.find(z=>z.ownerId===ownerId),enemyUnits=units.filter(u=>!u.founder&&!allied(u.ownerId,ownerId)&&u.hp>0),enemy=enemyUnits.sort((a,b)=>distance(own??army[0],a)-distance(own??army[0],b))[0];
       if(enemy)command(ownerId,army.map(u=>u.id),{type:'attack',targetId:enemy.id});
       else{const target=zones.filter(z=>!allied(z.ownerId,ownerId)&&getAccount(z.ownerId)).sort((a,b)=>distance(own??army[0],a)-distance(own??army[0],b))[0];if(target){const d=delta(target,own??army[0]),angle=Math.atan2(d.z,d.x);command(ownerId,army.map(u=>u.id),{type:'move',...offset(target,Math.cos(angle)*(target.outerRadius+2),Math.sin(angle)*(target.outerRadius+2))});}}
     }}
@@ -658,12 +672,14 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
       if(state.pending)continue;const dt=Math.min(.3,elapsed-state.lastAt);state.lastAt=elapsed;
       // Every crewed unit can hold ground beneath it. Aircraft therefore let
       // teams contest cities across oceans without a separate transport class.
-      const present=spatial.query(city,Math.max(3,city.radius??4)+2).filter(u=>u.hp>0&&distance(u,city)<=Math.max(3,city.radius??4)+2),teams=new Set(present.map(u=>teamId(u.ownerId)));
-      if(teams.size!==1||teams.has(teamId(city.ownerId))){state.contested=teams.size>1;state.progress=0;state.teamId=null;state.playerId=null;continue;}
+      const present=spatial.query(city,Math.max(3,city.radius??4)+2).filter(u=>!u.founder&&u.hp>0&&distance(u,city)<=Math.max(3,city.radius??4)+2),teams=new Set(present.map(u=>teamId(u.ownerId)));
+      // Contention and temporary withdrawal pause the current attempt. Only a
+      // different lone attacking army starts its own progress from zero.
+      if(teams.size!==1||teams.has(teamId(city.ownerId))){state.contested=teams.size>1;state.paused=true;continue;}
       const participant=u=>match.controller(u.id)??u.ownerId,captor=present.reduce((best,u)=>!best||String(participant(u)).localeCompare(String(participant(best)))<0?u:best,null),attackingTeam=teamId(captor.ownerId);
       if(state.teamId!==attackingTeam){state.progress=0;state.teamId=attackingTeam;state.playerId=participant(captor);}
       if(!present.some(u=>participant(u)===state.playerId))state.playerId=participant(captor);
-      state.contested=false;state.progress=Math.min(1,state.progress+dt/20);
+      state.contested=false;state.paused=false;state.progress=Math.min(1,state.progress+dt/20);
       if(state.progress<1)continue;state.pending=true;match.recordCapture(city.id,state.playerId);
       event({type:'city-captured',cityId:city.id,fromOwnerId:city.ownerId,toOwnerId:state.playerId,teamId:state.teamId});
       const candidates=match.players.filter(p=>p.teamId===state.teamId&&p.role==='tps'&&!p.assignedCityIds.length);candidates.sort((a,b)=>(a.id===state.playerId?-1:b.id===state.playerId?1:String(a.id).localeCompare(String(b.id))));
@@ -689,14 +705,14 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
       const trainingReturn=trainingPlayerRespawns.get(player.id);
       // A battle death returns to the same form at its replenishment line,
       // never unexpectedly possesses a different unit already at the front.
-      const available=trainingReturn?lookup.get(trainingReturn.fixtureId):units.find(u=>u.hp>0&&!match.controller(u.id)&&(player.role==='tps'?allied(u.ownerId,player.id):u.ownerId===player.id));
+      const available=!training?lookup.get(player.avatarId):trainingReturn?lookup.get(trainingReturn.fixtureId):units.find(u=>u.hp>0&&!match.controller(u.id)&&(player.role==='tps'?allied(u.ownerId,player.id):u.ownerId===player.id));
       const result=available?.hp>0&&!match.controller(available.id)?possess(player.id,available.id):trainingReturn?.fixtureId?{ok:false}:spawnPlayer(player.id,{respawn:true});
       if(result.ok)event({type:'player-respawned',playerId:player.id,unitId:result.unit?.id??result.unitId});else player.respawnAt=elapsed+(trainingReturn?.fixtureId ? .25 : 5);
     }
   }
   function tick(dt){elapsed+=dt;launchPendingShots();stats.steps++;if(elapsed>=refreshAt)refresh();routeBudget=1;grid();refreshCrushBodies();updateBots();impacts();
     for(const unit of units){if(unit.hp<=0)continue;unit.sprinting=false;unit.shielded=shielded(unit);unit.moving=false;unit.turnVelocity=0;unit.turnSpent=0;unit.flightFloorAhead=null;unit.flightCeilingAhead=null;const oldX=unit.x,oldZ=unit.z,oldHeading=unit.heading,controller=match.controller(unit.id),input=controller?(directInputs.get(controller)??{forward:0,right:0,aimYaw:unit.heading,aimPitch:unit.elevation,fire:false}):null;let target=lookup.get(unit.targetId);
-      if(controller){if(input.at!==undefined&&elapsed-input.at>.3){input.forward=0;input.right=0;input.vertical=0;input.fire=false;unit.triggerQueuedUntil=0;}if(unit.botDriver){if(unit.botDriveGoal)unit.moving=move(unit,unit.botDriveGoal,dt);if(elapsed>=unit.nextTargetAt){unit.targetId=nearestEnemy(unit)?.id??null;unit.nextTargetAt=elapsed+.25+unit.phase*.12;}unit._fireTarget=lookup.get(unit.targetId);}else if(elapsed<(unit.externalUntil??0))unit.moving=unit.speed>.01;else manualMove(unit,input,dt);}else if(training&&!training.battle){unit.targetId=null;unit._fireTarget=null;unit.order=null;unit.path=[];unit.goal=null;}else{
+      if(controller){if(input.at!==undefined&&elapsed-input.at>.3){input.forward=0;input.right=0;input.vertical=0;input.fire=false;unit.triggerQueuedUntil=0;}if(unit.botDriver){if(unit.botDriveGoal)unit.moving=move(unit,unit.botDriveGoal,dt);if(elapsed>=unit.nextTargetAt){unit.targetId=nearestEnemy(unit)?.id??null;unit.nextTargetAt=elapsed+.25+unit.phase*.12;}unit._fireTarget=lookup.get(unit.targetId);}else if(elapsed<(unit.externalUntil??0))unit.moving=unit.speed>.01;else manualMove(unit,input,dt);}else if(unit.founder||training&&!training.battle){unit.targetId=null;unit._fireTarget=null;unit.order=null;unit.path=[];unit.goal=null;}else{
       if(unit.order?.type==='attack'){target=lookup.get(unit.order.targetId);if(!target||target.hp<=0){unit.order=null;target=null;}}
       else{if(target&&(target.hp<=0||!inRange(unit,target)))target=null;if(elapsed>=unit.nextTargetAt){target=nearestEnemy(unit);unit.nextTargetAt=elapsed+.25+unit.phase*.12;}}
       unit.targetId=target?.id??null;
@@ -748,7 +764,7 @@ export function createMilitarySimulation(world,{getCities=()=>[],getPlacements=(
     updateRespawns();
   }
   refresh();for(const player of match.players)spawnPlayer(player.id);for(const fixture of trainingFixtures.values())if(!spawnTrainingFixture(fixture))trainingRespawns.set(fixture.id,elapsed+.25);
-  return{units,buy,command,match,aimPreview,spawnPlayer,syncPlayerAvatar,possess,release,controlledUnit,setHumanControl,activateAbility,abilityState,setDirectControl,control:setDirectControl,setRole:(playerId,role)=>match.setRole(playerId,role),inviteCity,acceptCity,declineCity:(playerId,id)=>match.declineCity(playerId,id),allied,
+  return{units,buy,recruitmentLevel,command,match,aimPreview,spawnPlayer,syncPlayerAvatar,possess,release,controlledUnit,setHumanControl,activateAbility,abilityState,setDirectControl,control:setDirectControl,setRole:(playerId,role)=>match.setRole(playerId,role),inviteCity,acceptCity,declineCity:(playerId,id)=>match.declineCity(playerId,id),allied,
     get captures(){return [...captures.values()];},update(dt){if(disposed||!Number.isFinite(dt)||dt<=0)return;const accepted=Math.min(dt,.5);stats.droppedTime+=dt-accepted;accumulator+=accepted;while(accumulator+1e-9>=MILITARY_RULES.step){accumulator-=MILITARY_RULES.step;tick(MILITARY_RULES.step);}},
     drainEvents(){return events.splice(0);},get membershipRevision(){return membershipRevision;},get elapsed(){return elapsed;},get spawnZones(){return zones;},get stats(){return{...stats,units:units.length,projectiles:projectileLoad(),pendingProjectiles:pendingShots.length,events:events.length,navigation:navigation.stats};},
     dispose(){if(disposed)return;disposed=true;units.length=0;lookup.clear();events.length=0;projectiles.length=0;pendingShots.length=0;humanControllers.clear();bots.clear();directInputs.clear();captures.clear();trainingFixtures.clear();trainingRespawns.clear();trainingPlayerRespawns.clear();shotBodies.clear();shotPlacements=null;flightBodies.clear();flightPlacements=null;crushBodies.clear();crushedScenery.clear();crushPlacements=null;match.dispose();navigation.dispose();}};

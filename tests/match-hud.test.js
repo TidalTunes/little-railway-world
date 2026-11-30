@@ -5,7 +5,7 @@ import {createMatchHud} from '../src/match-hud.js';
 
 function documentFixture(){
   class Element{
-    constructor(tag,doc){this.tagName=tag;this.ownerDocument=doc;this.children=[];this.parentElement=null;this.dataset={};this.attributes={};this.listeners=new Map();this.hidden=false;this.disabled=false;this.style={};this._text='';}
+    constructor(tag,doc){this.tagName=tag;this.ownerDocument=doc;this.children=[];this.parentElement=null;this.dataset={};this.attributes={};this.listeners=new Map();this.hidden=false;this.disabled=false;this.style={setProperty(name,value){this[name]=value;}};this.classList={add:value=>{this.className=(this.className??'')+' '+value;}};this._text='';}
     append(...items){for(const item of items){item.parentElement=this;this.children.push(item);}}
     replaceChildren(...items){for(const item of this.children)item.parentElement=null;this.children=[];this._text='';this.append(...items);}
     remove(){if(this.parentElement)this.parentElement.children=this.parentElement.children.filter(child=>child!==this);this.parentElement=null;}
@@ -24,9 +24,11 @@ function documentFixture(){
     querySelector(selector){return this.querySelectorAll(selector)[0]??null;}
     addEventListener(name,fn){if(!this.listeners.has(name))this.listeners.set(name,new Set());this.listeners.get(name).add(fn);}
     removeEventListener(name,fn){this.listeners.get(name)?.delete(fn);}
-    click(){const event={target:this,stopPropagation(){}};for(let node=this;node;node=node.parentElement)for(const listener of node.listeners.get('click')??[])listener(event);}
+    focus(){this.ownerDocument.activeElement=this;}
+    getBoundingClientRect(){return{left:0,top:0,width:800,height:600};}
+    click(){const event={target:this,stopped:false,stopPropagation(){this.stopped=true;}};for(let node=this;node;node=node.parentElement){for(const listener of node.listeners.get('click')??[])listener(event);if(event.stopped)break;}}
   }
-  const document={createElement:tag=>new Element(tag,document)};document.body=document.createElement('body');return document;
+  const document={createElement:tag=>new Element(tag,document),createElementNS:(_,tag)=>new Element(tag,document)};document.body=document.createElement('body');return document;
 }
 function fixture(training){
   const doc=documentFixture(),calls=[];
@@ -34,8 +36,8 @@ function fixture(training){
   const nodes=Object.fromEntries(hud.root.querySelectorAll('[data-match]').map(node=>[node.dataset.match,node]));
   return {doc,hud,nodes,calls};
 }
-const soldier={id:'one',kind:'soldier',ownerId:'local',hp:8,maxHp:10};
-const state={walking:true,role:'tps',unit:soldier,eligible:[soldier,{id:'two',kind:'tank',ownerId:'local',hp:30,maxHp:30}],players:[{id:'local',name:'You'}]};
+const soldier={id:'one',x:-30,z:0,kind:'soldier',ownerId:'local',hp:8,maxHp:10};
+const state={walking:true,role:'tps',unit:soldier,eligible:[soldier,{id:'two',x:30,z:0,kind:'tank',ownerId:'local',hp:30,maxHp:30}],players:[{id:'local',name:'You'}]};
 
 test('test range banner and crosshair identify live control without economy or city decisions',()=>{
   const {hud,nodes}=fixture(true);
@@ -52,21 +54,26 @@ test('test range banner and crosshair identify live control without economy or c
   }finally{hud.dispose();}
 });
 
-test('training Q picker and V map control preserve unit possession and cursor handoff',()=>{
+const descendants=node=>node.children.flatMap(child=>[child,...descendants(child)]);
+const markers=hud=>descendants(hud.root).filter(node=>node.dataset.unitId);
+
+test('training Q selection map and V preserve possession and cursor handoff',()=>{
   const {hud,nodes,calls,doc}=fixture(true);hud.update(.016,state);
   hud.root.querySelector('[data-action="picker"]').click();hud.update(.016,state);
-  assert.equal(hud.pickerOpen,true);assert.equal(nodes.crosshair.hidden,true);assert.equal(nodes['picker-title'].textContent,'Test units');assert.equal(nodes.roster.children.length,2);
-  nodes.roster.children[1].click();assert.equal(hud.pickerOpen,false);assert.deepEqual(calls,[['cursor'],['resume'],['control','two']]);
+  assert.equal(hud.pickerOpen,true);assert.equal(nodes.crosshair.hidden,true);assert.equal(doc.body.dataset.unitSelection,'true');assert.equal(markers(hud).length,2);
+  markers(hud).find(node=>node.dataset.unitId==='two').click();assert.equal(doc.body.dataset.unitSelection,undefined);assert.equal(hud.pickerOpen,false);assert.deepEqual(calls,[['cursor'],['resume'],['control','two']]);
   hud.root.querySelector('[data-action="view"]').click();assert.deepEqual(calls.at(-1),['view']);
   hud.update(.016,state);assert.equal(nodes.crosshair.hidden,false);
   hud.dispose();assert.equal(doc.body.children.length,0);for(const listeners of hud.root.listeners.values())assert.equal(listeners.size,0);
 });
 
-test('normal match banners, roster labels and captures retain their existing behavior',()=>{
+test('normal match captures keep their progress and selection uses a spatial map',()=>{
   const {hud,nodes}=fixture(false);
   try{
     hud.update(.016,{...state,capture:{name:'Enemy',progress:.25}});assert.equal(nodes.team.textContent,'Teal');assert.equal(nodes.role.textContent,'FIELD');assert.equal(nodes['view-label'].textContent,'Deploy');assert.equal(nodes.capture.hidden,false);
-    assert.equal(nodes['capture-progress'].style.width,'25%');hud.togglePicker();hud.update(.016,state);assert.equal(nodes['picker-title'].textContent,'Allied units');
+    assert.equal(nodes['capture-progress'].style.width,'25%');
+    hud.update(.016,{...state,capture:{name:'Enemy',progress:.25,contested:true}});assert.equal(nodes['capture-label'].textContent,'Capture paused · Enemy');assert.equal(nodes['capture-progress'].style.width,'25%');
+    hud.togglePicker();hud.update(.016,state);assert.equal(markers(hud).length,2);assert.equal(hud.modal,true);
   }finally{hud.dispose();}
 });
 
@@ -115,4 +122,16 @@ test('ability control is restricted to a directly controlled living unit outside
       hud.update(.016,{...state,ability,...unavailable});assert.equal(nodes.ability.hidden,true);
     }
   }finally{hud.dispose();}
+});
+
+
+test('founder HUD removes weapon crosshair and health while keeping direct map selection',()=>{
+  const {hud,nodes,doc}=fixture(false),founder={...soldier,founder:true};
+  try{
+    hud.update(.016,{...state,unit:founder,eligible:[founder],ability:null});
+    assert.equal(nodes['body-name'].textContent,'Founder');assert.equal(nodes.crosshair.hidden,true);assert.equal(nodes['health-shell'].hidden,true);assert.equal(nodes.ability.hidden,true);
+    hud.togglePicker(true);assert.equal(doc.body.dataset.unitSelection,'true');assert.equal(markers(hud)[0].dataset.founder,'true');
+    hud.event({type:'city-founded',candidates:['local'],winnerId:'local'});hud.update(.016,state);assert.equal(nodes.decision.hidden,true,'city decisions wait until the selection map closes');
+    hud.close();hud.update(.016,state);assert.equal(nodes.decision.hidden,false);assert.equal(doc.body.dataset.unitSelection,undefined);
+  }finally{hud.dispose();assert.equal(doc.body.dataset.unitSelection,undefined);}
 });

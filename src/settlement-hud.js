@@ -241,7 +241,7 @@ export function createSettlementHud({
     buttons.rail.setAttribute('aria-label',`Plan a railway. Costs ${rail.cost} ${rail.costResource}. ${rail.hasCity?'Click two cities, station ends or tracks, or drag between them.':`Grow to ${rail.minHomes} homes first.`}`);
     buttons.axe.setAttribute('aria-pressed',String(tool==='axe'));buttons.house.setAttribute('aria-pressed',String(building));buttons.rail.setAttribute('aria-pressed',String(railPlanning));
     const harvestIcon=targetOre?'ore':'axe',harvestLabel=targetOre?'Mine':'Chop';
-    const harvestShortcut=combat?'F':'E',harvestKey=combat?'F':'E or click';
+    const harvestShortcut=combat?'F':'E',harvestKey=combat?'F or click':'E or click';
     text(buttons.axe.querySelector('[data-action-label]'),harvestLabel);text(buttons.axe.querySelector('[data-action-key]'),harvestShortcut);buttons.axe.title=`${harvestLabel} · ${harvestShortcut}`;buttons.axe.setAttribute('aria-keyshortcuts',harvestShortcut);
     buttons.axe.setAttribute('aria-label',`${targetOre?'Mine nearby ore':loopMode?'Chop trees or mine ore':'Chop a nearby tree'}. ${harvestKey}.`);
     if(buttons.axe.dataset.icon!==harvestIcon){buttons.axe.querySelector('[data-action-icon]').innerHTML=symbols[harvestIcon];buttons.axe.dataset.icon=harvestIcon;}

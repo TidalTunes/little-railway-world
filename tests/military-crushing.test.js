@@ -9,7 +9,7 @@ function fixture({placements=[],surface,training=true}={}){
   const players=[{id:'a',teamId:'green',spawn:{x:-25,z:-25}},{id:'ally',teamId:'green',spawn:{x:25,z:-25}},{id:'enemy',teamId:'red',spawn:{x:25,z:25}}];
   const world={seed:'tank-crush',surface,players,gameplay:{match:{localPlayerId:'a',players},...(training?{training:{units:[{id:'tank',ownerId:'a',kind:'tank',x:0,z:0,heading:0},{id:'enemy-infantry',ownerId:'enemy',kind:'soldier',x:0,z:7},{id:'allied-infantry',ownerId:'ally',kind:'soldier',x:0,z:11}]}}:{})}};
   let scenery=placements;
-  const sim=createMilitarySimulation(world,{surfaceAt:ground,getPlacements:()=>scenery,getCities:()=>players.map((p,i)=>({id:p.id,ownerId:p.id,x:-25+i*25,z:-25,radius:3})),getAccount:()=>({logs:100,food:100,spendResources:()=>({ok:true}),spendFood:()=>({ok:true})})});
+  const sim=createMilitarySimulation(world,{surfaceAt:ground,getPlacements:()=>scenery,getCities:()=>players.map((p,i)=>({id:p.id,ownerId:p.id,x:-25+i*25,z:-25,radius:3,level:5})),getAccount:()=>({logs:100,food:100,spendResources:()=>({ok:true}),spendFood:()=>({ok:true})})});
   const tank=training?sim.units.find(u=>u.id==='tank'):sim.buy('a','tank').unit;tank.x=tank.z=tank.heading=0;tank.y=0;sim.possess('a',tank.id);sim.drainEvents();
   return{world,sim,tank,setPlacements(value){scenery=value;}};
 }

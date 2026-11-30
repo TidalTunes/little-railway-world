@@ -2,7 +2,7 @@
 export function pickMilitaryUnit(units,point,project,{ownerId,enemy=false,allied=(a,b)=>a===b}={}){
   let best=null,nearest=Infinity;
   for(const unit of units){
-    if(unit.hp<=0||ownerId&&(enemy?allied(unit.ownerId,ownerId):unit.ownerId!==ownerId))continue;
+    if(unit.founder||unit.hp<=0||ownerId&&(enemy?allied(unit.ownerId,ownerId):unit.ownerId!==ownerId))continue;
     const p=project(unit);if(!p||p.visible===false)continue;
     const distance=Math.hypot(p.x-point.x,p.y-point.y);
     if(distance<Math.max(10,p.radius??12)&&distance<nearest){best=unit;nearest=distance;}
@@ -12,7 +12,7 @@ export function pickMilitaryUnit(units,point,project,{ownerId,enemy=false,allied
 export function militaryUnitsInBox(units,a,b,project,ownerId){
   const left=Math.min(a.x,b.x),right=Math.max(a.x,b.x),top=Math.min(a.y,b.y),bottom=Math.max(a.y,b.y);
   return units.filter(unit=>{
-    if(unit.ownerId!==ownerId||unit.hp<=0)return false;
+    if(unit.founder||unit.ownerId!==ownerId||unit.hp<=0)return false;
     const p=project(unit);return p&&p.visible!==false&&p.x>=left&&p.x<=right&&p.y>=top&&p.y<=bottom;
   }).map(unit=>unit.id);
 }

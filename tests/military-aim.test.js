@@ -69,3 +69,13 @@ test('possessed camera changes its sightline when looking, not when the chassis 
   unit.heading=-2;player.followUnit(unit,1/60);assert.ok(player.camera.getWorldDirection(new Vector3()).distanceTo(aimed)<1e-8);
   const torso=new Vector3(unit.x,.35,unit.z).project(player.camera);assert.ok(torso.x<-.15&&torso.y<-.1,'body stays away from the sightline after looking');
 });
+
+
+test('noncombat founders cannot occlude the crosshair or shorten a shot behind them',()=>{
+  const pick=createMilitaryAim(world),founder={...shooter,id:'founder',ownerId:'coral',founder:true,z:5},enemy={id:'target',kind:'tank',x:0,y:0,z:10,hp:28,radius:1.35};
+  const ray=toward([0,.35,-3],[0,.35,10]);
+  const clear=pick({ray,unit:shooter,units:[enemy],range:20}),behind=pick({ray,unit:shooter,units:[founder,enemy],range:20});
+  assert.equal(clear.unitId,'target');assert.deepEqual(behind,clear);
+  const sky=pick({ray,unit:shooter,units:[],range:20}),founderOnly=pick({ray,unit:shooter,units:[founder],range:20});
+  assert.equal(sky.hit,'range');assert.deepEqual(founderOnly,sky);
+});

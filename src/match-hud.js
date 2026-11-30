@@ -1,25 +1,20 @@
 import {MILITARY_RULES} from './military-simulation.js';
+import {createUnitSelectionMap} from './unit-selection-map.js';
 
 const write=(node,value)=>{if(node.textContent!==String(value))node.textContent=String(value);};
 const names={soldier:'Infantry',tank:'Tank',artillery:'Artillery',helicopter:'Helicopter'};
 
 /** Role decisions and body handoffs are explicit actions, separate from camera
- * movement. Only eligible, unoccupied bodies enter the deployment roster. */
-export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation,onView,onCursor,onResume,onAbility,training=false}){
+ * movement. Only eligible, unoccupied bodies enter the deployment map. */
+export function createMatchHud({parent,player,team,world={},onPossess,onRole,onInvitation,onView,onCursor,onResume,onAbility,training=false}){
   const doc=parent.ownerDocument,root=doc.createElement('aside');root.className='match-hud';
   root.setAttribute('aria-label',training?'Test range controls':'Team and field command');root.dataset.training=String(!!training);
   root.innerHTML=`<div class="match-banner"><i aria-hidden="true">◆</i><span data-match="team"></span><span class="match-role" data-match="role"></span></div>
-    <div class="match-body" data-match="body"><span class="match-body-name" data-match="body-name"></span><span class="match-health"><i data-match="health"></i></span>
+    <div class="match-body" data-match="body"><span class="match-body-name" data-match="body-name"></span><span class="match-health" data-match="health-shell"><i data-match="health"></i></span>
       <button class="match-ability" data-match="ability" data-action="ability" aria-keyshortcuts="E" hidden><kbd>E</kbd><span class="match-ability-copy"><strong data-match="ability-name"></strong><small data-match="ability-state"></small></span><span class="match-ability-meter" aria-hidden="true"><i data-match="ability-progress"></i></span></button>
       <button data-action="picker" title="Choose a unit · Q"><kbd>Q</kbd> Switch unit</button><button data-action="view"><kbd>V</kbd><span data-match="view-label">Map</span></button></div>
     <div class="match-capture" data-match="capture" hidden><span data-match="capture-label"></span><div><i data-match="capture-progress"></i></div></div>
     <div class="match-crosshair" data-match="crosshair" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><b class="match-crosshair-dot"></b></div>
-    <section class="match-picker" data-match="picker" aria-label="Choose a unit" hidden>
-      <header><span><small>${training?'TEST RANGE':'DEPLOYMENT'}</small><strong data-match="picker-title">Your units</strong></span><button data-action="close-picker" aria-label="Close unit selection">×</button></header>
-      <div class="match-filters" data-match="filters"><button data-filter="all" aria-pressed="true">All</button>${Object.entries(names).map(([id,name])=>`<button data-filter="${id}" aria-pressed="false">${name}</button>`).join('')}</div>
-      <div class="match-roster" data-match="roster"></div><p data-match="empty" hidden>No available units</p>
-      <footer><button data-action="previous">‹</button><span data-match="page"></span><button data-action="next">›</button></footer>
-    </section>
     <section class="match-decision" data-match="decision" role="dialog" aria-label="City command" hidden>
       <small data-match="decision-label">CITY FOUNDED</small><div class="match-wheel" data-match="wheel"><span data-match="winner"></span></div>
       <h2 data-match="decision-title"></h2><p data-match="decision-copy"></p><div class="match-decision-actions" data-match="decision-actions"></div>
@@ -27,22 +22,19 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
   parent.append(root);
   const nodes=Object.fromEntries([...root.querySelectorAll('[data-match]')].map(node=>[node.dataset.match,node]));
   write(nodes.team,training?'Test range':team?.name??'Your team');write(nodes.role,training?'LIVE FIRE':'');
-  let state={},open=false,filter='all',page=0,rosterKey='',noticeTime=0,decision=null,decisionTime=0,queue=[],portraits={},winner=null,disposed=false;
+  let state={},open=false,noticeTime=0,decision=null,decisionTime=0,queue=[],winner=null,disposed=false;
   const participant=id=>state.players?.find(p=>p.id===id)?.name??id;
-  function togglePicker(value=!open){const wasOpen=open;open=value;nodes.picker.hidden=!open;rosterKey='';if(open){page=0;onCursor?.();}else if(wasOpen)onResume?.();renderRoster();}
-  function renderRoster(){
-    if(!open)return;
-    const choices=(state.eligible??[]).filter(unit=>filter==='all'||unit.kind===filter),pages=Math.max(1,Math.ceil(choices.length/24));page=Math.max(0,Math.min(page,pages-1));
-    const shown=choices.slice(page*24,page*24+24),key=shown.map(unit=>`${unit.id}:${Math.ceil(unit.hp)}:${unit.id===state.unit?.id}`).join('|')+`:${page}:${pages}:${filter}`;
-    if(key===rosterKey)return;rosterKey=key;nodes.roster.replaceChildren();
-    for(const unit of shown){
-      const button=doc.createElement('button');button.className='match-unit';button.dataset.unit=unit.id;button.setAttribute('aria-pressed',String(unit.id===state.unit?.id));
-      if(portraits[unit.kind]){const image=doc.createElement('img');image.src=portraits[unit.kind];image.alt='';button.append(image);}
-      const copy=doc.createElement('span'),title=doc.createElement('strong'),owner=doc.createElement('small');write(title,names[unit.kind]);write(owner,participant(unit.ownerId));copy.append(title,owner);button.append(copy);
-      const hp=doc.createElement('span');hp.className='match-unit-health';write(hp,`${Math.ceil(unit.hp)}/${unit.maxHp??MILITARY_RULES[unit.kind]?.health??unit.hp}`);button.append(hp);nodes.roster.append(button);
-    }
-    write(nodes.page,`${choices.length} available · ${page+1} / ${pages}`);nodes.empty.hidden=!!choices.length;
-    root.querySelector('[data-action="previous"]').disabled=page===0;root.querySelector('[data-action="next"]').disabled=page===pages-1;
+  const selectionMap=createUnitSelectionMap({parent:root,world,ownerId:player.id,
+    onClose:()=>togglePicker(false),onSelect:id=>{
+      togglePicker(false);const result=onPossess?.(id);if(result?.ok===false)togglePicker(true);
+    }});
+  function updateMap(){selectionMap.update({units:state.eligible??[],players:state.players??[],currentId:state.unit?.id,role:state.role});}
+  function togglePicker(value=!open){
+    const wasOpen=open;open=!!value;root.dataset.selecting=String(open);
+    if(open)doc.body.dataset.unitSelection='true';else delete doc.body.dataset.unitSelection;
+    if(open&&!wasOpen)onCursor?.();
+    updateMap();selectionMap.setOpen(open);
+    if(!open&&wasOpen)onResume?.();
   }
   function dismiss(){decision=null;nodes.decision.hidden=true;onResume?.();}
   function startDecision(event){
@@ -68,17 +60,15 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
   }
   function click(event){
     event.stopPropagation();const button=event.target.closest('button');if(!button||button.disabled)return;
-    if(button.dataset.unit){togglePicker(false);const result=onPossess?.(button.dataset.unit);if(result?.ok===false)togglePicker(true);return;}
-    if(button.dataset.filter){filter=button.dataset.filter;page=0;for(const b of nodes.filters.children)b.setAttribute('aria-pressed',String(b===button));renderRoster();return;}
     if(button.dataset.decision){
       const action=button.dataset.decision,event=decision;dismiss();
       if(action==='tps')onRole?.('tps');if(action==='accept'||action==='decline')onInvitation?.(event,action==='accept');return;
     }
-    const action=button.dataset.action;if(action==='ability')onAbility?.();else if(action==='picker')togglePicker();else if(action==='close-picker')togglePicker(false);else if(action==='view')onView?.();else if(action==='previous'){page--;renderRoster();}else if(action==='next'){page++;renderRoster();}
+    const action=button.dataset.action;if(action==='ability')onAbility?.();else if(action==='picker')togglePicker();else if(action==='close-picker')togglePicker(false);else if(action==='view')onView?.();
   }
   root.addEventListener('click',click);const stop=event=>event.stopPropagation();for(const name of ['pointerdown','pointerup','wheel','keydown','keyup'])root.addEventListener(name,stop);
   return {root,togglePicker,get modal(){return open||!!decision;},get pickerOpen(){return open;},
-    setPortraits(value){portraits=value;rosterKey='';},
+    setPortraits(value){selectionMap.setPortraits(value);},
     notice(message){write(nodes.notice,message);noticeTime=3;nodes.notice.hidden=false;},
     event(event){if(training)return;if(event.type==='match-won')winner=event.teamName??event.teamId;if(event.type==='city-founded'&&event.candidates?.includes(player.id)||event.type==='city-invitation'&&event.playerId===player.id||event.type==='city-award-offered'&&(event.toPlayerId??event.playerId)===player.id)queue.push(event);},
     close(){togglePicker(false);},
@@ -91,8 +81,9 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
       root.dataset.role=tps?'tps':'hybrid';root.dataset.walking=String(!!next.walking);
       write(nodes.role,training?'LIVE FIRE':winner?'VICTORY':tps?'FIELD':'COMMAND');if(winner&&!training)write(nodes.team,`${winner} controls the world`);
       const capture=training?null:next.capture;nodes.capture.hidden=!capture;
-      if(capture){write(nodes['capture-label'],`${capture.contested?'Contested':'Capturing'} · ${capture.name??'Enemy city'}`);nodes['capture-progress'].style.width=`${Math.min(1,capture.progress)*100}%`;}
-      write(nodes['body-name'],unit?names[unit.kind]:'Choose a unit');
+      if(capture){write(nodes['capture-label'],`${capture.paused||capture.contested?'Capture paused':'Capturing'} · ${capture.name??'Enemy city'}`);nodes['capture-progress'].style.width=`${Math.min(1,capture.progress)*100}%`;}
+      write(nodes['body-name'],unit?(unit.founder?'Founder':names[unit.kind]):'Choose a unit');
+      nodes['health-shell'].hidden=!!unit?.founder;
       nodes.health.style.width=`${Math.max(0,Math.min(1,(unit?.hp??0)/(unit?.maxHp??MILITARY_RULES[unit?.kind]?.health??1)))*100}%`;
       const ability=next.ability,abilityVisible=!!next.walking&&!!unit&&!!ability?.enabled;
       nodes.ability.hidden=!abilityVisible;
@@ -107,13 +98,13 @@ export function createMatchHud({parent,player,team,onPossess,onRole,onInvitation
         const progress=active?ability.activeRemaining/Math.max(1,ability.duration??5):1-ability.remaining/Math.max(1,ability.cooldown);
         nodes['ability-progress'].style.transform=`scaleX(${ability.ready||ability.armed?1:Math.max(0,Math.min(1,progress))})`;
       }
-      write(nodes['view-label'],training?(next.walking?'Map':'Control'):tps?'Deploy':next.walking?'Map':'Control');write(nodes['picker-title'],training?'Test units':tps?'Allied units':'Your units');
-      nodes.crosshair.hidden=!!next.overhead||!next.walking||next.building||!unit||open||!!decision;
+      write(nodes['view-label'],training?(next.walking?'Map':'Control'):tps?'Deploy':next.walking?'Map':'Control');
+      nodes.crosshair.hidden=!!next.overhead||!next.walking||next.building||!unit||unit.founder||open||!!decision;
       if(noticeTime>0){noticeTime-=dt;if(noticeTime<=0)nodes.notice.hidden=true;}
-      if(!decision&&queue.length)startDecision(queue.shift());
+      if(!open&&!decision&&queue.length)startDecision(queue.shift());
       if(decision?.type==='city-founded'&&decisionTime<2.4){decisionTime+=dt;const candidates=decision.candidates??[];write(nodes.winner,participant(candidates[Math.floor(decisionTime*12)%candidates.length]));if(decisionTime>=2.4)finishDecision();}
-      renderRoster();
+      updateMap();
     },
-    dispose(){disposed=true;root.removeEventListener('click',click);for(const name of ['pointerdown','pointerup','wheel','keydown','keyup'])root.removeEventListener(name,stop);root.remove();},
+    dispose(){disposed=true;selectionMap.dispose();delete doc.body.dataset.unitSelection;root.removeEventListener('click',click);for(const name of ['pointerdown','pointerup','wheel','keydown','keyup'])root.removeEventListener(name,stop);root.remove();},
   };
 }

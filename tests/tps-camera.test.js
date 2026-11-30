@@ -112,3 +112,17 @@ test('leaving control or dying clears rush vibration even during zero-time view 
   unit.rushRemaining=3;advance(camera,unit,{},.5);unit.hp=0;
   for(const key of ['rumbleX','rumbleY','rumbleRoll'])assert.equal(Math.abs(camera.update(unit,0)[key]),0);
 });
+
+
+test('founders keep a centered exploration camera and can swing without entering gun sights',t=>{
+  const camera=createTpsCameraState(),unit={id:'founder',kind:'soldier',founder:true,x:0,y:0,z:0,heading:0,hp:2};
+  const start=camera.update(unit,0),held=advance(camera,unit,{aim:true,fire:true});
+  assert.deepEqual(held,start);assert.equal(held.shoulder,0);assert.equal(held.blend,0);
+  const world={outline:[[-100,-100],[100,-100],[100,100],[-100,100]],mountains:[],rivers:[],lines:[],stations:[],placements:[],river:{points:[],width:0,y:-1.2}};
+  const walker=createWalkingPlayer(new Group(),world);t.after(()=>walker.dispose());walker.followUnit(unit,0);
+  walker.followUnit(unit,1/60,{swing:true});assert.equal(walker.stats.swings,1);assert.ok(walker.swingRemaining>.5);
+  for(let i=0;i<120;i++){walker.followUnit(unit,1/60,{swing:true});walker.followUnit(unit,0);}
+  assert.equal(walker.stats.swings,1,'render refreshes and held clicks cannot repeatedly chop');assert.equal(walker.swingRemaining,0);
+  walker.followUnit(unit,1/60,{});walker.followUnit(unit,1/60,{swing:true});assert.equal(walker.stats.swings,2);
+  walker.followUnit({...unit,id:'infantry',founder:false},1/60,{swing:true});assert.equal(walker.swingRemaining,0);assert.equal(walker.stats.swings,2,'combat infantry cannot harvest');
+});

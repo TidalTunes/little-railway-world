@@ -32,7 +32,7 @@ export function createMilitaryAim(world){
     const obstruction=walkingRayDistance(nearby,ray.origin,ray.direction,nearest);
     if(obstruction<nearest){nearest=Math.max(.02,obstruction);hit='obstacle';}
     for(const other of units){
-      if(other===unit||other.id===unit.id||other.hp<=0||surfaceDistance(world,unit,other)>range+(other.radius??1.4))continue;
+      if(other===unit||other.id===unit.id||other.founder||other.hp<=0||surfaceDistance(world,unit,other)>range+(other.radius??1.4))continue;
       surfaceFrame(world,other.x,other.z,frame);surfacePoint(world,other.x,other.y,other.z,center);frame.setPosition(center);
       localRay.copy(ray).applyMatrix4(inverse.copy(frame).invert());
       // Match the simulation's rounded hit body, including its small aim

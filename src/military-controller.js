@@ -46,14 +46,14 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
   const hud=createMilitaryHud({parent:canvas.parentElement,team,onBuy:buy,training});
   const audio=createMilitaryAudio({canvas,world,controlsParent:hud.root});
   const local=()=>simulation.match?.player(ownerId),role=()=>local()?.role??'hybrid';
-  const matchHud=matchMode?createMatchHud({parent:canvas.parentElement,player:local(),team:world.gameplay.match.teams.find(t=>t.id===team.teamId),training,
+  const matchHud=matchMode?createMatchHud({parent:canvas.parentElement,world,player:local(),team:world.gameplay.match.teams.find(t=>t.id===team.teamId),training,
     onPossess:possess,onRole:setRole,onInvitation:(event,accept)=>{
       const result=accept?simulation.acceptCity(ownerId,event.invitation?.id??event.invitationId??event.id):simulation.declineCity(ownerId,event.invitation?.id??event.invitationId??event.id);
       if(result?.ok===false)matchHud.notice('This command slot is no longer available');
-    },onView,onCursor,onAbility:activateAbility,onResume:()=>canvas.focus({preventScroll:true})}):null;
+    },onView,onCursor:()=>{settlement.cancelBuild();onCursor();},onAbility:activateAbility,onResume:()=>canvas.focus({preventScroll:true})}):null;
   const trajectory=createMilitaryTrajectory(parent,world);let overhead=false;
   let lastUnitId=null,rosterTimer=0,eligible=[],lastRole='hybrid';
-  function eligibleUnits(){return simulation.units.filter(unit=>unit.hp>0&&(role()==='tps'?simulation.match.allied(ownerId,unit.ownerId):unit.ownerId===ownerId)&&(!simulation.match.controller(unit.id)||simulation.match.controller(unit.id)===ownerId));}
+  function eligibleUnits(){return simulation.units.filter(unit=>unit.hp>0&&(!unit.founder||unit.ownerId===ownerId)&&(role()==='tps'?simulation.match.allied(ownerId,unit.ownerId):unit.ownerId===ownerId)&&(!simulation.match.controller(unit.id)||simulation.match.controller(unit.id)===ownerId));}
   function possess(id){
     const result=simulation.possess(ownerId,id,{human:true});if(!result.ok){matchHud?.notice(result.code==='unit-possessed'?'This unit is already being controlled':'That unit is unavailable');return result;}
     lastUnitId=id;selectedIds.clear();settlement.cancelBuild();onControl(simulation.controlledUnit(ownerId));return result;
@@ -74,7 +74,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
     onClaimPointer(){settlement.cancelPointerSelection();onClaimPointer();}});
   function notify(text){feedback=text;feedbackUntil=simulation.elapsed+2.2;}
   function buy(kind){
-    if(disposed||transitioning||role()==='tps')return{ok:false,code:'transitioning'};
+    if(disposed||transitioning||matchHud?.modal||role()==='tps')return{ok:false,code:'transitioning'};
     if(training){
       const unit=simulation.units.find(unit=>unit.ownerId===ownerId&&unit.kind===kind&&unit.hp>0);
       if(!unit){notify('Unit resetting');return{ok:false,code:'unit-resetting'};}
@@ -82,7 +82,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
     }
     const result=simulation.buy(ownerId,kind);
     if(result.ok){notify(`${MILITARY_RULES[kind].name} ready`);if(!walking)selectedIds.add(result.unit.id);}
-    else notify(result.code==='spawn-blocked'?'Spawn zone is full':result.code==='unit-limit'?'Unit limit reached':result.code==='no-city'?'A home is required':'Not enough Resources or Food');
+    else notify(result.code==='city-level-required'?`Requires city level ${result.requiredLevel}`:result.code==='spawn-blocked'?'Spawn zone is full':result.code==='unit-limit'?'Unit limit reached':result.code==='no-city'?'A home is required':'Not enough Resources or Food');
     canvas.focus({preventScroll:true});return result;
   }
   function project(unit){
@@ -115,7 +115,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
     if(event.altKey||event.metaKey||event.ctrlKey||event.target?.closest?.('input,textarea,select,[contenteditable=true]'))return;
     const key=event.key.toLowerCase();
     if(matchMode&&key==='q'){event.preventDefault();event.stopImmediatePropagation();if(!event.repeat){
-      if(!walking&&selectedIds.size===1&&!matchHud.pickerOpen)possess([...selectedIds][0]);else matchHud.togglePicker();
+      matchHud.togglePicker();
     }}
     else if(matchMode&&key==='escape'&&matchHud.pickerOpen){event.preventDefault();event.stopImmediatePropagation();matchHud.close();}
     else if(['1','2','3','4'].includes(key)){event.preventDefault();event.stopImmediatePropagation();if(!event.repeat)buy(KINDS[Number(key)-1]);}
@@ -124,7 +124,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
   document.addEventListener('keydown',keyDown,true);
   const abilityInput=createMilitaryAbilityInput(document,{enabled:()=>matchMode,activate:activateAbility});
   return {simulation,art,audio,hud,input,matchHud,selectedIds,project,groundAt,buy,possess,enterGround,leaveGround,setRole,activateAbility,
-    get role(){return role();},get matchMode(){return matchMode;},get modal(){return !!matchHud?.modal;},
+    get role(){return role();},get matchMode(){return matchMode;},get modal(){return !!matchHud?.modal;},get selectingUnit(){return !!matchHud?.pickerOpen;},
     get controlledUnit(){return matchMode?simulation.controlledUnit(ownerId):null;},
     get renderUnit(){const controlled=simulation.controlledUnit?.(ownerId),unit=controlled??simulation.units.find(u=>u.id===(lastUnitId??local()?.lastUnitId));return unit?{...unit,...art.poseFor?.(unit.id),rushRemaining:controlled?.kind==='tank'?Math.max(0,controlled.abilityActiveUntil-simulation.elapsed):0}:null;},
     control(input,pose){
@@ -132,8 +132,9 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
       const unit=simulation.controlledUnit(ownerId);if(!unit)return;
       const blocked=!!matchHud.modal,aimYaw=pose.heading,aimPitch=-pose.pitch;overhead=!!pose.overhead;
       canvas.dataset.aimMode=overhead?'artillery':pose.aimBlend>.75?'sights':pose.aimBlend>.05?'shoulder':'free';canvas.dataset.aimBlend=pose.aimBlend.toFixed(3);
-      simulation.setDirectControl(ownerId,{forward:blocked?0:input.forward,right:blocked?0:input.right,aimYaw,aimPitch,aimAt:aimAt(unit,pose.camera,overhead?input.cursor:null),aim:!!input.aim,
-        fire:!blocked&&!settlement.building&&!!input.fire,cancelFire:blocked||settlement.building||input.cancelFire,jump:!blocked&&input.jump,sprint:!blocked&&input.sprint});
+      if(unit.founder)unit.swingTime=pose.swingRemaining;
+      simulation.setDirectControl(ownerId,{forward:blocked?0:input.forward,right:blocked?0:input.right,aimYaw,aimPitch,aimAt:unit.founder?null:aimAt(unit,pose.camera,overhead?input.cursor:null),aim:!unit.founder&&!!input.aim,
+        fire:!unit.founder&&!blocked&&!settlement.building&&!!input.fire,cancelFire:unit.founder||blocked||settlement.building||input.cancelFire,jump:!blocked&&input.jump,sprint:!blocked&&input.sprint});
     },
     get selecting(){return input.selecting;},
     prepare(){const portraits=createMilitaryPortraits(renderer,{team});hud.setPortraits(portraits);matchHud?.setPortraits(portraits);},
@@ -150,7 +151,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
       simulation.update(options.renderReady===false?0:dt);
       if(rosterRevision!==simulation.membershipRevision){
         rosterRevision=simulation.membershipRevision;own=[];counts={};const alive=new Set();
-        for(const unit of simulation.units){alive.add(unit.id);if(unit.ownerId===ownerId){own.push(unit);counts[unit.kind]=(counts[unit.kind]??0)+1;}}
+        for(const unit of simulation.units){alive.add(unit.id);if(unit.ownerId===ownerId&&!unit.founder){own.push(unit);counts[unit.kind]=(counts[unit.kind]??0)+1;}}
         for(const id of selectedIds)if(!alive.has(id))selectedIds.delete(id);
       }
       const events=options.renderReady===false?[]:simulation.drainEvents();
@@ -161,6 +162,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
           if(event.type==='city-captured'||event.type==='city-awarded'){
             const recipient=event.toOwnerId??event.ownerId,result=session.captureCity(event.cityId,recipient,{steward:event.type==='city-captured'});
             if(!result.ok&&result.code!=='already-owned')matchHud.notice('City command could not be transferred');
+            if(event.type==='city-awarded'&&recipient!==ownerId){const founder=simulation.match.player(recipient);if(founder?.role==='hybrid')simulation.possess(recipient,founder.avatarId);}
           }
           if(event.type==='city-award-offered'&&(event.toPlayerId??event.invitation?.toPlayerId)!==ownerId)simulation.acceptCity(event.toPlayerId??event.invitation?.toPlayerId,event.invitation?.id??event.invitationId??event.id);
           matchHud.event(event.type==='match-won'?{...event,teamName:world.gameplay.match.teams.find(t=>t.id===event.teamId)?.name}:event);
@@ -176,8 +178,8 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
         if(walking&&!unit&&!matchHud.modal&&!world.gameplay?.training?.battle)matchHud.togglePicker(true);
         const ability=simulation.abilityState(ownerId);
         matchHud.update(dt,{unit:unit??simulation.units.find(u=>u.id===lastUnitId),ability,role:role(),walking,overhead,building:settlement.building,transitioning,players:simulation.match.players,eligible,invitationIds:simulation.match.invitations.map(i=>i.id),capture:simulation.captures.filter(c=>c.progress>0&&!c.pending&&c.playerId===ownerId).map(c=>({...c,name:cities.find(city=>city.id===c.cityId)?.name}))[0]});
-        document.body.dataset.playerRole=role();document.body.dataset.controlKind=unit?.kind??'soldier';document.body.dataset.match='true';
-        Object.assign(canvas.dataset,{playerRole:role(),matchTeams:String(world.gameplay.match.teams.length),matchPlayers:String(simulation.match.players.length),controlledUnit:unit?.id??'',controlledKind:unit?.kind??'',abilityReady:String(!!ability?.ready),abilityRemaining:String(ability?.remaining??0),abilityArmed:String(!!ability?.armed),abilityActive:String(ability?.activeRemaining??0)});
+        document.body.dataset.playerRole=role();document.body.dataset.controlKind=unit?.founder?'founder':unit?.kind??'soldier';document.body.dataset.match='true';
+        Object.assign(canvas.dataset,{playerRole:role(),matchTeams:String(world.gameplay.match.teams.length),matchPlayers:String(simulation.match.players.length),controlledUnit:unit?.id??'',controlledKind:unit?.founder?'founder':unit?.kind??'',abilityReady:String(!!ability?.ready),abilityRemaining:String(ability?.remaining??0),abilityArmed:String(!!ability?.armed),abilityActive:String(ability?.activeRemaining??0)});
       }
       if(options.renderReady!==false)art.update(dt,{simulation,events,...options,selectedIds,ownerId,reducedMotion:reducedMotion?.matches});
       const aimingUnit=simulation.controlledUnit(ownerId);
@@ -187,7 +189,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
       trajectory.update(aimingPose,preview,showTrajectory);
       audio.update(dt,{events,units:simulation.units,...options,world,root:parent,controlledUnit:aimingUnit,simulationTime:simulation.elapsed,paused:dt<=0||options.renderReady===false});
       let shieldedCount=0;for(const unit of own)if(selectedIds.has(unit.id)&&unit.shielded)shieldedCount++;
-      const stock=settlement.game.resourcesAt();hud.update({resources:stock.resources,food:stock.food,counts,training,controlledKind:simulation.controlledUnit(ownerId)?.kind,visible:role()!=='tps',available:!transitioning,disabledReason:'Changing view',walking,selectedCount:selectedIds.size,
+      const stock=settlement.game.resourcesAt();hud.update({resources:stock.resources,food:stock.food,counts,training,cityLevel:simulation.recruitmentLevel(ownerId),controlledKind:simulation.controlledUnit(ownerId)?.kind,visible:role()!=='tps',available:!transitioning,disabledReason:'Changing view',walking,selectedCount:selectedIds.size,
         shieldedCount,feedback:simulation.elapsed<feedbackUntil?feedback:''});
       const stats=simulation.stats;Object.assign(canvas.dataset,{militaryUnits:String(simulation.units.length),militaryOwned:String(own.length),militarySelected:String(selectedIds.size),militaryShots:String(stats.shots),militaryKills:String(stats.kills)});
     },

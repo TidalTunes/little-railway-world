@@ -7,7 +7,7 @@ import {MILITARY_MOTION} from '../src/military-kinematics.js';
 const globe={type:'sphere',radius:200,complete:true,origin:{longitude:0,latitude:0},projection:{type:'equirectangular',radius:200,centralLongitude:0,centralLatitude:0}};
 function fixture({surface,placements=[],surfaceAt=()=>({type:'ground',height:0}),training=true}={}){
   const player={id:'teal',teamId:'teal',spawn:{x:-25,z:-25,heading:0}},world={seed:'movement-test',surface,players:[player],gameplay:{match:{localPlayerId:'teal',players:[player]},...(training?{training:{units:[{id:'helicopter',ownerId:'teal',kind:'helicopter',x:0,z:0,heading:0},{id:'tank',ownerId:'teal',kind:'tank',x:12,z:0,heading:0}]}}:{})}};
-  const account={logs:100,food:100,spendResources(n){this.logs-=n;return{ok:true};}},sim=createMilitarySimulation(world,{surfaceAt,getPlacements:()=>placements,getCities:()=>[{id:'city',ownerId:'teal',x:-8,z:-8,radius:3}],getAccount:()=>account});
+  const account={logs:500,food:100,spendResources(n){this.logs-=n;return{ok:true};},spendFood(n){this.food-=n;return{ok:true};}},sim=createMilitarySimulation(world,{surfaceAt,getPlacements:()=>placements,getCities:()=>[{id:'city',ownerId:'teal',x:-8,z:-8,radius:3,level:5}],getAccount:()=>account});
   const unit=training?sim.units.find(u=>u.id==='helicopter'):sim.buy('teal','helicopter').unit;unit.x=unit.z=0;unit.y=surfaceAt(0,0).height+5;unit.heading=0;sim.possess('teal',unit.id);return{world,sim,unit,ground:surfaceAt};
 }
 function tick(sim,seconds,input){for(let time=0;time<seconds-1e-8;time+=.05){input?.();sim.update(.05);}}

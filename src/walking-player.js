@@ -328,7 +328,7 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
       if(!unit)return false;
       const changed=unit.id!==followId;
       followId=unit.id;followKind=unit.kind;active=initialized=true;
-      if(changed){orbit=unit.heading??0;pitch=TPS_CAMERA[unit.kind]?.pitch??.035;cameraArm=WALKING.cameraDistance;}
+      if(changed){orbit=unit.heading??0;pitch=unit.founder?Math.PI/10:TPS_CAMERA[unit.kind]?.pitch??.035;swingTime=swingDuration;swingDown=false;cameraArm=WALKING.cameraDistance;}
       cameraStyle=tps.update(unit,dt,input,input.reducedMotion);
       const sensitivity=1-cameraStyle.blend*.6;
       if(!cameraStyle.overhead){
@@ -339,10 +339,13 @@ export function createWalkingPlayer(parent,world,{getCollisionPlacements=()=>wor
       heading=bodyTurn=unit.heading??orbit;floorHeight=renderFloorHeight=unit.ground??unit.y;grounded=!unit.airborne;
       refreshScene(changed);updateCamera(dt,changed);root.visible=false;
       swingTime=Math.min(swingDuration,swingTime+dt);
-      if(input.swing&&swingTime>=swingDuration&&unit.kind==='soldier'){swingTime=0;stats.swings++;}
+      if(dt>0){
+        if(input.swing&&!swingDown&&swingTime>=swingDuration&&unit.founder){swingTime=0;stats.swings++;}
+        swingDown=!!input.swing;
+      }
       return true;
     },
-    get overhead(){return tps.overhead;},get aimBlend(){return tps.blend;},get kind(){return followKind??'soldier';},get swinging(){return swingTime<swingDuration;},get active(){return active;},get initialized(){return initialized;},get grounded(){return grounded;},get heading(){return orbit;},get facingHeading(){return bodyTurn;},get pitch(){return pitch;},
+    get overhead(){return tps.overhead;},get aimBlend(){return tps.blend;},get kind(){return followKind??'soldier';},get swingRemaining(){return Math.max(0,swingDuration-swingTime);},get swinging(){return swingTime<swingDuration;},get active(){return active;},get initialized(){return initialized;},get grounded(){return grounded;},get heading(){return orbit;},get facingHeading(){return bodyTurn;},get pitch(){return pitch;},
     enter(focus,initialHeading=0,{respawn=false}={}){
       if(disposed)return false;
       if(initialized&&!respawn){active=true;root.visible=true;refreshScene(true);setPose(0,0);updateCamera(0,true);return true;}

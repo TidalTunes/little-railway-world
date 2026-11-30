@@ -112,3 +112,12 @@ test('right-clicking an allied unit becomes a ground move, while hostile units r
   f.pointer('pointerdown',265,210,{button:2,buttons:2});f.pointer('pointerup',265,210,{button:2});assert.deepEqual(f.commands[1],{type:'attack',targetId:'enemy'});
   assert.equal(f.controls._pointers.length,0);
 });
+
+
+test('noncombat founders cannot be selected as army units or targeted by army commands',t=>{
+  const f=fixture(t);f.state.units.push({id:'founder',ownerId:'teal',founder:true,hp:6,x:400,z:350},{id:'other-founder',ownerId:'coral',founder:true,hp:6,x:500,z:350});
+  assert.equal(pickMilitaryUnit(f.state.units,{x:400,y:350},f.project,{ownerId:'teal'}),null);
+  assert.deepEqual(militaryUnitsInBox(f.state.units,{x:350,y:300},{x:450,y:400},f.project,'teal'),[]);
+  f.state.selectedIds.add('first');f.pointer('pointerdown',500,350,{button:2,buttons:2});f.pointer('pointerup',500,350,{button:2});
+  assert.deepEqual(f.commands[0],{type:'move',x:50,z:35});
+});
