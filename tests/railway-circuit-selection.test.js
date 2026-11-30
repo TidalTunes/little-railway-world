@@ -96,3 +96,10 @@ test('invalid route pieces and invalid camera state leave the map interaction un
   assert.equal(pickCircuitAt({},state,camera,{x:0,y:0},{width:0,height:800}),null);
   assert.equal(pickCircuitAt({},undefined,camera,{x:0,y:0},viewport),null);
 });
+
+
+test('a shared corridor suggests the useful multi-stop service before a short shuttle',()=>{
+  const segments=[{lineId:'rail',start:0,end:50}];
+  const short={id:'short',cityIds:['home','hub'],length:60,segments},tour={id:'tour',cityIds:['home','hub','farm'],length:95,segments};
+  assert.deepEqual(circuitCandidatesAt([short,tour],{kind:'track',lineId:'rail',distance:20}).map(loop=>loop.id),['tour','short']);
+});

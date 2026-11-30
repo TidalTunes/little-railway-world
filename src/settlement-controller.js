@@ -9,7 +9,7 @@ import {createEconomyHud} from './economy-hud.js';
 import {createLoopHud} from './loop-hud.js';
 import './loop-hud.css';
 import {sampleLine} from './world-model.js';
-import {buildCircuitSelection,pickCircuitAt,nextCircuitId} from './railway-circuit-selection.js';
+import {buildCircuitSelection,circuitCandidatesAt,nextCircuitId} from './railway-circuit-selection.js';
 import {createCircuitSelectionArt} from './circuit-selection-art.js';
 import {createResourceGainEffects} from './resource-gain-effects.js';
 import './resource-gain-effects.css';
@@ -156,7 +156,24 @@ export function createSettlementController({canvas,world,parent,mapParent,marker
     const index=circuitCandidates.indexOf(selectedCircuit);
     selectedCircuit=circuitCandidates[(index+direction+circuitCandidates.length)%circuitCandidates.length];focusCanvas();
   }
-  function circuitAt(point){return loopMode&&tool==='axe'&&!walking&&camera&&point?pickCircuitAt(world,circuitPick,camera,point,canvas.getBoundingClientRect()):null;}
+  function circuitAt(point){
+    if(!loopMode||tool!=='axe'||walking||!camera||!point)return null;
+    const box=canvas.getBoundingClientRect();
+    // A redundant but returnable corridor may not be part of the suggested
+    // itineraries. Resolve it lazily instead of silently ignoring that rail.
+    const anchor=pickRailwayAnchor(world,{cities:[],stations:[],lines:railSnapshot.lines,includeStationSpines:true},camera,point,box);
+    if(!anchor)return null;
+    const candidates=circuitCandidatesAt(circuitPick.loops,anchor);
+    if(candidates.length)return {anchor,loops:candidates};
+    const ownCity=economyView?.cities.find(city=>city.ownerId===game.ownerId);
+    const route=ownCity&&economy.routeThrough(ownCity.id,anchor);
+    if(route){
+      const loops=economy.loops(ownCity.id);ownCity.loops=loops;
+      circuitPick=buildCircuitSelection({loops,lines:railSnapshot.lines});
+      return {anchor,loops:circuitCandidatesAt(loops,anchor)};
+    }
+    return {anchor,loops:[],unreachable:true};
+  }
   function groundAt(pointerValue){
     if(!camera||!pointerValue)return null;
     ndc.set(pointerValue.x,pointerValue.y);ray.setFromCamera(ndc,camera);
@@ -245,12 +262,12 @@ export function createSettlementController({canvas,world,parent,mapParent,marker
       if(tool==='rail')railClick=eventPointer(event);
       else{
         const circuit=press.circuit&&circuitAt(eventPointer(event));
-        if(circuit){
+        if(circuit&&!circuit.unreachable){
           selectedCircuit=nextCircuitId(circuit.loops,selectedCircuit);circuitCandidates=circuit.loops.map(loop=>loop.id);inspectedCity=null;
           const line=railSnapshot.lines.find(line=>line.id===circuit.anchor.lineId);
           selectedCircuitAnchor=line?sampleLine(line,circuit.anchor.distance):null;
         }
-        else{clearCircuit();inspectedCity=pickRailwayCity(world,railways.cities,camera,eventPointer(event),canvas.getBoundingClientRect())?.id??null;}
+        else{clearCircuit();inspectedCity=pickRailwayCity(world,railways.cities,camera,eventPointer(event),canvas.getBoundingClientRect())?.id??null;if(circuit?.unreachable)notify('No return route to your station · check the one-way connections');}
       }
     }
     releaseRailPress();
@@ -353,7 +370,11 @@ export function createSettlementController({canvas,world,parent,mapParent,marker
     if(pendingRailBuild&&railSource&&railTarget&&railConfirmed&&!railPlanning&&!railDrag&&!press?.connecting&&railPreview?.valid){
       const result=railways.build(from,to,{...options,requireCached:true});
       if(result.ok){
-        applyRailBuild(result);notify(`−${result.cost} ${result.costResource==='resources'?'resources':'gold'} · ${loopMode?'one-way track built':'automatic freight connected'}`);railSource=railTarget=railHover=railHoverAnchor=railPreview=null;railWaypoints=railAttachments=null;railPreviewFlow.clear();railConfirmed=false;
+        applyRailBuild(result);
+        const home=loopMode?economy.cities.find(city=>city.ownerId===game.ownerId):null;
+        const covered=new Set(home?.loops.flatMap(loop=>loop.cityIds.filter(id=>id!==home.id))??[]);
+        const outcome=loopMode?(covered.size?`${covered.size} reachable ${covered.size===1?'destination':'destinations'}`:'Return connection needed'):'automatic freight connected';
+        notify(`−${result.cost} ${result.costResource==='resources'?'resources':'gold'} · ${outcome}`);railSource=railTarget=railHover=railHoverAnchor=railPreview=null;railWaypoints=railAttachments=null;railPreviewFlow.clear();railConfirmed=false;
       }else{railPreview=result;if(result.code==='world-changed')railPreviewFlow.clear();notify(result.reason??'Choose another route');}
     }
     pendingRailBuild=false;

@@ -98,7 +98,7 @@ test('conflicting entry ports remain red without spending Resources and can be r
   assert.equal(built.ok,true);assert.equal(built.costResource,'resources');assert.equal(session.player.logs,resources-built.cost);assert.equal(session.player.gold,0);
 });
 
-test('entry-first selection also closes a circuit through two ends of the same station',()=>{
+test('entry-first selection can close station geometry without offering a train that visits nowhere else',()=>{
   const {rail,port}=fixture(),station=rail.stations.find(item=>item.cityId==='a');
   const start=port('a',-1),end=port('a',1),reverse=railwayDraftDirection({start,end});
   assert.equal(reverse,true);
@@ -109,6 +109,6 @@ test('entry-first selection also closes a circuit through two ends of the same s
   const result=rail.build('a','a',{attachments:{from:end,to:start},waypoints,controlCount:waypoints.length});
   assert.equal(result.ok,true,result.reason);
   const loops=createDirectedRailNetwork(rail.snapshot()).loops('a');
-  assert.equal(loops.length,1);
-  assert.deepEqual(loops[0].cityIds,['a']);
+  assert.deepEqual(loops,[],'a local turnaround remains valid infrastructure, but cannot sell a zero-destination train');
+  assert.equal(rail.snapshot().connections.length,1);
 });

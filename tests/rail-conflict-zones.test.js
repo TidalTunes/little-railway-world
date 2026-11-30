@@ -112,3 +112,33 @@ test('long consists acquire nearby dependent crossings together instead of holdi
   assert.equal(zones.stats.zones,2,'the two separate physical crossings stay separate zones');
   assert.ok(a.distance>550,`horizontal consist stopped at ${a.distance}`);assert.ok(b.distance>560,`bent consist stopped at ${b.distance}`);
 });
+
+test('an older waiting approach takes its turn ahead of newly arriving closer trains',()=>{
+  const incumbent=train('incumbent',0,{distance:500}),waiting=train('waiting',Math.PI/2,{distance:488});
+  const zones=createRailConflictZones({sample});incumbent.maxAdvance=waiting.maxAdvance=.1;
+  for(let i=0;i<30;i++)assert.ok(Number.isFinite(zones.limits([incumbent,waiting],dt).get('waiting')));
+  incumbent.distance=530;
+  const newcomer=train('newcomer',0,{distance:490});newcomer.loop=incumbent.loop;newcomer.maxAdvance=.1;
+  const limits=zones.limits([newcomer,incumbent,waiting],dt);
+  assert.equal(limits.get('waiting'),Infinity,'waiting age prevents a steady stream from starving cross traffic');
+  assert.ok(Number.isFinite(limits.get('newcomer')));
+});
+
+test('a station dwell releases an unentered crossing lease for waiting traffic',()=>{
+  const a=train('a',0,{distance:488}),b=train('b',Math.PI/2,{distance:488}),zones=createRailConflictZones({sample});
+  a.maxAdvance=b.maxAdvance=.1;
+  assert.ok(Number.isFinite(zones.limits([a,b],dt).get('b')),'the moving train initially claims the crossing');
+  a.maxAdvance=0;
+  assert.equal(zones.limits([a,b],dt).get('b'),Infinity,'stopping before entry must release a speculative lease');
+});
+
+test('retired route profiles are pruned without dropping a live crossing lease during offset compaction',()=>{
+  const retired=train('retired',Math.PI/4,{y:8}),a=train('a',0,{distance:488}),b=train('b',Math.PI/2,{distance:488});
+  for(const t of [retired,a,b])t.maxAdvance=.1;
+  const zones=createRailConflictZones({sample});zones.limits([retired,a,b],dt);
+  const samples=zones.stats.samples;assert.equal(zones.stats.profiles,3);
+  const limits=zones.limits([a,b],dt);
+  assert.equal(zones.stats.profiles,2);assert.equal(zones.stats.samples,samples,'remaining routes keep their cached samples');
+  assert.equal(limits.get('a'),Infinity);assert.ok(Number.isFinite(limits.get('b')),'the incumbent survives remapped profile offsets');
+  zones.limits([a],dt);assert.equal(zones.stats.profiles,1);assert.equal(zones.stats.zones,0,'obsolete crossings no longer lower throughput');
+});

@@ -27,3 +27,18 @@
 .loop-operation{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:3px 10px;max-width:260px;margin:5px auto 0;font-size:11px;font-weight:650;text-shadow:0 1px 2px #fff6d6,0 0 5px #fff6d6;text-align:center}
 .loop-fare{display:inline-flex;align-items:center;gap:3px;color:#70531c;white-space:nowrap}
 .loop-fare svg{width:16px;height:16px}
+
+.loop-itinerary{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:5px 10px;max-width:300px;margin:8px auto 0;padding:7px 10px;border:1px solid #f8e6ac66;border-radius:5px;background:#143b37ed;color:#fff3d1;font-size:11px;box-shadow:0 2px 7px #0a222630}
+.loop-stop-name{display:inline-flex;align-items:center;gap:5px}
+.loop-stop-name b{display:grid;place-items:center;min-width:16px;height:16px;border-radius:50%;background:#f5df9d;color:#173f3b;font-size:10px}
+.loop-return{color:#c0d9c9;white-space:nowrap}
+.loop-yield{display:flex;justify-content:center;align-items:center;gap:6px;margin-top:5px;font-size:11px;font-weight:650;text-shadow:0 1px 2px #fff6d6,0 0 5px #fff6d6}
+.loop-yield strong{display:inline-flex;align-items:center;gap:2px;font-size:13px}
+.loop-yield svg{width:17px;height:17px}
+.loop-stop-markers{position:absolute;inset:0;z-index:11;pointer-events:none}
+.loop-stop-markers[hidden],.loop-stop-markers [hidden]{display:none!important}
+.loop-stop-marker{position:absolute;display:grid;place-items:center;width:22px;height:22px;transform:translate(-50%,-130%);border:2px solid #fff6d7;border-radius:50%;background:#174d44;color:#ffebac;box-shadow:0 1px 4px #092c33aa;font:750 12px/1 'Avenir Next','Segoe UI',sans-serif}
+
+.loop-feedback{position:absolute;bottom:28px;left:50%;z-index:13;max-width:min(480px,80vw);transform:translateX(-50%);padding:9px 14px;border-bottom:2px solid #d7bb71;border-radius:4px;background:#143b37ed;color:#fff3d1;box-shadow:0 2px 7px #0a222630;text-align:center;font:600 12px/1.45 'Avenir Next','Segoe UI',sans-serif;pointer-events:none}
+.loop-feedback[hidden]{display:none!important}
+body[data-unit-selection=true] .loop-stop-markers,body[data-unit-selection=true] .loop-feedback,body[data-training=true] .loop-stop-markers,body[data-training=true] .loop-feedback{display:none!important}

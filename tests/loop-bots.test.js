@@ -319,10 +319,10 @@ test('higher-level muster gathering covers an unlocked vehicle plus the next hou
   }
 });
 
-test('a station-level military town can buy a second food train before it can grow to twelve homes',()=>{
+test('a station-level military town does not duplicate a food train before it has completed a trip',()=>{
   const f=fixture({resources:500,military:true});f.connections.push({from:'own',to:'farm'},{from:'farm',to:'own'});
-  f.coordinator.update(1);f.coordinator.update(3);assert.equal(f.trains.length,2);
-  f.coordinator.update(3);assert.equal(f.trains.length,2,'two food services leave room for allied material trade');
+  f.coordinator.update(1);f.coordinator.update(3);assert.equal(f.trains.length,1);
+  f.coordinator.update(60);assert.equal(f.trains.length,1,'a low Food wallet alone does not prove a second service is useful');
   f.coordinator.dispose();
 });
 

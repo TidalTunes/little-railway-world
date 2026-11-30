@@ -346,3 +346,13 @@ test('an unfunded returning train unloads, waits one second, then explodes and c
   assert.equal(a.logs+b.logs+snapshots.reduce((sum,train)=>sum+train.cargo.resources,0),800+economy.snapshot().stats.minted.resources,'purchases consume goods and each successful pickup adds its explicit trade bonus');
   assert.equal(economy.drainEvents().some(event=>event.type==='train-destroyed'),false);
 });
+
+test('a repeated short section rejects a too-long consist before charging the owner or reserving a train id',()=>{
+  let fit=false;
+  const {economy,game}=fixture({trafficFactory:()=>({...freeTraffic(),canFit:()=>fit})});
+  const before=game.logs,rejected=economy.buyTrain('own','circle','teal');
+  assert.equal(rejected.code,'circuit-too-short');assert.equal(game.logs,before);assert.equal(economy.trains.length,0);
+  assert.equal(economy.snapshot().stats.trainSpent,0);assert.equal(economy.drainEvents().length,0);
+  fit=true;const purchased=economy.buyTrain('own','circle','teal');
+  assert.equal(purchased.ok,true);assert.equal(purchased.id,'loop-train:1');assert.equal(game.logs,before-LOOP_ECONOMY.trainBase);
+});

@@ -217,12 +217,14 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
     const consist=createCircuitConsist(loop,cityId);
     if(!consist)return {ok:false,code:'no-complete-loop',reason:'Complete a one-way loop first'};
     if(!consist.fits)return {ok:false,code:'circuit-too-short',reason:'This circuit is too short for all of its carriages',minimumLength:consist.minimumLength};
-    if(!debit(ownerId,'resources',info.cost))return {ok:false,code:'not-enough-resources',reason:`Need ${info.cost} resources for this train`,cost:info.cost};
-    const train={id:`loop-train:${nextTrain++}`,ownerId,homeCityId:cityId,loop,network,stops:consist.stops,
+    const train={id:`loop-train:${nextTrain}`,ownerId,homeCityId:cityId,loop,network,stops:consist.stops,
       origin:consist.origin,departureCars:consist.departure,cars:consist.cars.map(car=>({...car,amount:0,reservedGold:0})),
       carCount:consist.cars.length,routeLength:loop.length,departureGold:info.departureGold,escrow:0,
       distance:0,previousDistance:0,nextStop:0,speed:0,desiredSpeed:0,maxAdvance:0,active:false,state:'queued',waitReason:'station-occupied',blocked:false,
       stopCityId:cityId,stopCarIndices:[],dwellUntil:0,dwellStarted:0,readyTick:Math.ceil(time/STEP-EPS),cargo:empty(),laps:0,lastDeparture:0,lastTripSeconds:0};
+    if(traffic.canFit?.(train)===false)return {ok:false,code:'circuit-too-short',reason:'A short section of this circuit cannot fit all its carriages'};
+    if(!debit(ownerId,'resources',info.cost))return {ok:false,code:'not-enough-resources',reason:`Need ${info.cost} resources for this train`,cost:info.cost};
+    nextTrain++;
     trains.set(train.id,train);fleet.push(train);stats.trainsBought++;stats.trainSpent+=info.cost;revision++;
     emit({type:'train-bought',trainId:train.id,ownerId,cityId,cost:info.cost,loopId});
     admit(train);pruneFleet();
@@ -383,6 +385,11 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
     get revision(){return revision;},get elapsed(){return time;},get cities(){sync();return [...cities.values()].map(citySnapshot);},
     city(id){sync();const city=cities.get(id);return city?citySnapshot(city):null;},
     loops(cityId){sync();syncNetwork();return network.loops(cityId).map(loopInfo);},
+    routeThrough(cityId,anchor){
+      sync();syncNetwork();const before=network.loops(cityId).length,loop=network.routeThrough?.(cityId,anchor);
+      if(network.loops(cityId).length!==before)revision++;
+      return loop?loopInfo(loop):null;
+    },
     get trains(){return [...trains.values()].map(trainSnapshot);},drainEvents(){return events.splice(0);},
     snapshot(){sync();syncNetwork();return {mode:'loops',time,clock:clock(),revision,stats:copy(stats),cities:[...cities.values()].map(citySnapshot),
       trains:[...trains.values()].map(trainSnapshot),owners:[...accounts].map(([ownerId,account])=>{

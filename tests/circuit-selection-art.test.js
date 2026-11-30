@@ -51,3 +51,10 @@ test('surface projection and hollow screen-width shader keep map tracks readable
   const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>'};root.children[0].material.onBeforeCompile(shader);
   assert.match(shader.vertexShader,/7\.2 \* selectionUnit/);assert.match(shader.fragmentShader,/smoothstep\(0\.54, 0\.60/);assert.match(shader.fragmentShader,/selectionSphereRadius/);assert.equal(shader.uniforms.selectionSphereRadius.value,radius);art.dispose();
 });
+
+
+test('repeated hub sections draw one continuous outline without doubled glow or gaps',()=>{
+  const{art}=fixture(),track=line();
+  art.sync(loop([{lineId:'rail',start:4,end:15},{lineId:'rail',start:10,end:30},{lineId:'rail',start:4,end:15}]),[track]);
+  assert.equal(art.stats.pieces,1);assert.equal(art.stats.intervals,Math.ceil(26/.6));art.dispose();
+});

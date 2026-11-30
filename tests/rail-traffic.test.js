@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRailTraffic} from '../src/rail-traffic.js';
+import {straightSegment,combineAlignments,sampleAlignment} from '../src/alignments.js';
 
 const dt=1/30;
 function fixture(){
@@ -33,7 +34,8 @@ test('spawn clearance includes the last carriage and active stopped trains',()=>
   const {traffic,train}=fixture(),leader=train('leader',{distance:515,cars:6,stopped:true});
   const waiting=train('waiting',{distance:500});
   assert.equal(traffic.canSpawn(waiting,[leader]),false,'engine clearance alone is insufficient');
-  leader.distance=527;assert.equal(traffic.canSpawn(waiting,[leader]),true);
+  leader.distance=527;assert.equal(traffic.canSpawn(waiting,[leader]),false,'a depot keeps an outgoing holding gap instead of filling the last free space');
+  leader.distance=531;assert.equal(traffic.canSpawn(waiting,[leader]),true);
   leader.active=false;leader.distance=500;assert.equal(traffic.canSpawn(waiting,[leader]),true,'depot queue is not rendered physical traffic');
 });
 
@@ -58,6 +60,17 @@ test('crossing routes give one full train right of way, without a graph junction
   assert.ok(a.distance>540&&b.distance>540,'both trains eventually clear the crossing');
 });
 
+test('a crossing admits a consist only when its downstream holding section can fit the tail',()=>{
+  const {train,tick,clearConsists}=fixture(),a=train('east',{distance:480}),b=train('north',{axis:'z',distance:480});
+  const queue=train('stopped-queue',{route:a.loop,distance:521,stopped:true});
+  for(let i=0;i<450;i++){tick([queue,a,b]);clearConsists([queue,a,b]);}
+  assert.ok(a.distance<493,'the waiting train stays outside the intersection instead of blocking it');
+  assert.ok(b.distance>540,'cross traffic keeps flowing while the exit is occupied');
+  queue.stopped=false;
+  for(let i=0;i<900;i++){tick([queue,a,b]);clearConsists([queue,a,b]);}
+  assert.ok(a.distance>550,'the waiting train proceeds when there is room beyond the crossing');
+});
+
 test('physically separated bridge decks pass without unnecessary blocking',()=>{
   const {train,tick,clearConsists}=fixture(),a=train('east'),b=train('bridge',{axis:'z',height:6});
   for(let i=0;i<300;i++){tick([a,b]);clearConsists([a,b]);assert.equal(a.blocked,false);assert.equal(b.blocked,false);}
@@ -76,6 +89,18 @@ test('traffic preserves requested terminal speed and never mutates the supplied 
   const {traffic,train}=fixture(),a=train('a');a.speed=1;a.desiredSpeed=1.2;a.maxAdvance=1.1*dt;
   const before=structuredClone(a),move=traffic.step([a],dt).get(a.id);
   assert.deepEqual(a,before);assert.equal(move.speed,1.2);assert.equal(move.distance,a.distance+a.maxAdvance);
+});
+
+test('a repeated physical section must fit the whole consist, not just the total itinerary length',()=>{
+  const radius=4,loop={length:4*Math.PI*radius};let calls=0;
+  const sample=(t,d,out={})=>{calls++;const angle=(d+(t.origin??0))/radius;return Object.assign(out,
+    {x:radius*Math.cos(angle),z:radius*Math.sin(angle),y:0,tangent:{x:-Math.sin(angle),z:Math.cos(angle)}});};
+  const traffic=createRailTraffic({sample}),base={id:'repeated',loop,routeLength:loop.length,distance:0,speed:0,maxAdvance:0,origin:0};
+  assert.ok(loop.length>12*2.6,'the old total-length validation would accept this itinerary');
+  assert.equal(traffic.canFit({...base,carCount:12}),false,'a long consist would intersect its own tail on the short repeated circle');
+  assert.equal(traffic.canSpawn({...base,carCount:12},[]),false,'invalid consists cannot silently wait in an unfulfillable depot queue');
+  assert.equal(traffic.canFit({...base,carCount:3}),true,'reusing a track is fine when the actual train fits');
+  const sampled=calls;assert.equal(traffic.canFit({...base,carCount:3,origin:11}),true);assert.equal(calls,sampled,'fit checks are cached by route and car count across home stations');
 });
 
 
@@ -98,4 +123,33 @@ test('shallow crossing interlocks avoid mutual reservations and release the junc
     }
     assert.ok(yielded);assert.ok(a.distance>550&&b.distance>550,`${degrees}° crossing: both trains must proceed, got ${a.distance}/${b.distance}`);
   }
+});
+
+test('a saturated four-crossing network queues excess trains while every admitted consist keeps circulating',()=>{
+  const half=30,radius=12;
+  const stadium=angle=>{
+    const c=Math.cos(angle),s=Math.sin(angle),point=({x,y=0,z})=>({x:x*c-(z+radius)*s,y,z:x*s+(z+radius)*c});
+    const transform=segment=>({...segment,start:point(segment.start),end:point(segment.end),
+      ...(segment.type==='line'?{heading:segment.heading+angle}:{center:point(segment.center),startAngle:segment.startAngle+angle})});
+    const arc=(x,angle)=>({type:'arc',center:{x,z:0},radius,startAngle:angle,sweep:Math.PI,
+      start:{x:x+Math.cos(angle)*radius,y:0,z:Math.sin(angle)*radius},end:{x:x+Math.cos(angle+Math.PI)*radius,y:0,z:Math.sin(angle+Math.PI)*radius},
+      length:Math.PI*radius,curvature:1/radius});
+    return combineAlignments([straightSegment({x:-half,z:-radius},{x:half,z:-radius},0),arc(half,-Math.PI/2),
+      straightSegment({x:half,z:radius},{x:-half,z:radius},0),arc(-half,Math.PI/2)].map(transform),radius);
+  };
+  const loops=[stadium(0),stadium(Math.PI/2)],sample=(t,d,out={})=>sampleAlignment(t.loop,((d+t.origin)%t.loop.length+t.loop.length)%t.loop.length,out);
+  const traffic=createRailTraffic({sample}),trains=[],admitted=[0,0],checkpoint=new Map();
+  for(let tick=0;tick<180/dt;tick++){
+    for(let side=0;side<2;side++)if(admitted[side]<10){
+      const loop=loops[side],candidate={id:`${side}:${admitted[side]}`,loop,routeLength:loop.length,origin:5,distance:0,speed:0,maxAdvance:0,carCount:3,active:false};
+      if(traffic.canSpawn(candidate,trains)){candidate.active=true;trains.push(candidate);admitted[side]++;}
+    }
+    for(const t of trains){t.desiredSpeed=Math.min(5,t.speed+6*dt);t.maxAdvance=(t.speed+t.desiredSpeed)*.5*dt;}
+    const moves=traffic.step(trains,dt);for(const t of trains)Object.assign(t,moves.get(t.id));
+    if(tick===120/dt)for(const t of trains)checkpoint.set(t.id,t.distance);
+  }
+  assert.ok(admitted.every(count=>count>=4),'both owners receive useful carrying capacity');
+  assert.ok(trains.length<20,'excess purchases wait off-track instead of filling every holding gap');
+  for(const t of trains)if(checkpoint.has(t.id))assert.ok(t.distance-checkpoint.get(t.id)>50,`${t.id} must continue moving after congestion settles`);
+  assert.equal(traffic.stats.crossings.zones,4);
 });

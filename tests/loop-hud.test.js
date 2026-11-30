@@ -142,3 +142,41 @@ test('live route status updates independently from the price and permits buying 
     hud.update({...props,trains:[]});assert.equal(nodes.status.hidden,true);
   }finally{hud.dispose();}
 });
+
+
+test('selected circuits show named stops, maximum cargo and station markers with clean disposal',()=>{
+  const{hud,nodes,props,document}=fixture();
+  const selected={...loop,stops:[{cityId:'home',resource:'resources'},{cityId:'farm',resource:'food',x:10,y:.6,z:0}]};
+  hud.update({...props,ownCity:{...city,loops:[selected]},cities:[{id:'farm',name:'Birch Farm'}]});
+  assert.match(nodes.itinerary.textContent,/1Birch Farm.*Home/);assert.match(nodes.yield.textContent,/Up to.*2.*trip/);
+  const markers=document.body.children.find(node=>node.className==='loop-stop-markers');
+  assert.equal(markers.hidden,false);assert.equal(markers.children[0].hidden,false);assert.equal(markers.children[0].textContent,'1');
+  hud.update({...props,walking:true});assert.equal(markers.hidden,true);
+  hud.dispose();assert.equal(document.body.children.length,0);
+});
+
+
+test('an unreturnable track explains the missing connection even without a selected city',()=>{
+  const{hud,props,document}=fixture();
+  hud.update({...props,city:null,ownCity:null,selectedLoopId:null,feedback:'No return route to your station · check the one-way connections'});
+  const feedback=document.body.children.find(node=>node.className==='loop-feedback');
+  assert.equal(hud.root.hidden,true);assert.equal(feedback.hidden,false);assert.match(feedback.textContent,/No return route/);
+  hud.update({...props,feedback:''});assert.equal(feedback.hidden,true);hud.dispose();assert.equal(document.body.children.length,0);
+});
+
+
+test('projecting numbered stops cannot move the purchase controls away from the clicked rail',()=>{
+  const{hud,props}=fixture();hud.update(props);const left=hud.root.style.left,top=hud.root.style.top;
+  const selected={...loop,stops:[{cityId:'home',resource:'resources'},{cityId:'farm',resource:'food',x:-22,y:.6,z:9}]};
+  hud.update({...props,ownCity:{...city,loops:[selected]}});
+  assert.equal(hud.root.style.left,left);assert.equal(hud.root.style.top,top);hud.dispose();
+});
+
+
+test('a taller multi-stop inspector flips below rails near the top so purchase controls stay on screen',()=>{
+  const{hud,props}=fixture(),camera=new OrthographicCamera(-100,100,75,-75,.1,1000);
+  camera.position.set(0,100,0);camera.up.set(0,0,-1);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+  hud.root.offsetHeight=150;hud.update({...props,camera,anchor:{x:0,y:.6,z:-50}});
+  assert.equal(hud.root.style.top,'100.00px');assert.equal(hud.root.dataset.below,'true');
+  hud.update({...props,camera,anchor:{x:0,y:.6,z:50}});assert.equal(hud.root.dataset.below,'false');hud.dispose();
+});

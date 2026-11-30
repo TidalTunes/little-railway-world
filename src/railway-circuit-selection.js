@@ -49,7 +49,7 @@ export function circuitCandidatesAt(loops=[],anchor){
       return piece.lineId===anchor.lineId&&range&&anchor.distance>=range.start-EPS&&anchor.distance<=range.end+EPS;
     });
     if(covered)seen.add(loop.id);return covered;
-  });
+  }).sort((a,b)=>new Set(b.cityIds??b.stops?.map(stop=>stop.cityId)).size-new Set(a.cityIds??a.stops?.map(stop=>stop.cityId)).size||(a.length??0)-(b.length??0)||a.id.localeCompare(b.id));
 }
 
 /** Route picking shares the track editor's screen-space tolerance, depth

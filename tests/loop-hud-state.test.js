@@ -93,3 +93,10 @@ test('selected route status distinguishes queues, traffic and station loading',(
   assert.deepEqual(state.trainStatus.counts,{queued:1,traffic:1,loading:1,moving:1});
   assert.equal(loopTrainStatus(trains,'empty','home').label,'');
 });
+
+
+test('route itinerary names each real destination once in its pickup order',()=>{
+  const state=loopHudState({city,ownerId:'teal',selectedLoopId:loop.id,cities:[{id:'farm',name:'Alder Farm'},{id:'mine',name:'Mira'}]});
+  assert.deepEqual(state.itinerary.map(stop=>[stop.number,stop.name,stop.cityId]),[[1,'Alder Farm','farm'],[2,'Mira','mine']]);
+  assert.deepEqual(state.cargo,{resources:20,food:2});
+});

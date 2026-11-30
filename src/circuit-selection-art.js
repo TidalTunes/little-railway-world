@@ -2,7 +2,22 @@ import * as THREE from 'three';
 import {sampleLine} from './world-model.js';
 import {surfaceFor,surfacePoint} from './world-surface.js';
 
-const MAX_PIECES=256,MAX_INTERVALS=8192,SAMPLE_SPACING=.6;
+const MAX_PIECES=2048,MAX_INTERVALS=8192,SAMPLE_SPACING=.6;
+// Shared hubs can be traversed twice. Draw their physical rail once so the
+// outline does not grow brighter merely because the itinerary revisits it.
+function physicalPieces(segments){
+  const byLine=new Map();
+  for(const piece of segments){if(!byLine.has(piece.lineId))byLine.set(piece.lineId,[]);byLine.get(piece.lineId).push(piece);}
+  const result=[];
+  for(const [lineId,ranges]of byLine){
+    const ordered=ranges.slice().sort((a,b)=>a.start-b.start);let previous=null;
+    for(const piece of ordered){
+      if(previous&&piece.start<=previous.end+1e-6)previous.end=Math.max(previous.end,piece.end);
+      else{previous={lineId,start:piece.start,end:piece.end};result.push(previous);}
+    }
+  }
+  return result;
+}
 
 /** A hollow ribbon traces only the graph pieces actually traversed by a
  * selected circuit. Shared infrastructure beyond a branch is not highlighted.
@@ -39,7 +54,7 @@ export function createCircuitSelectionArt(parent,mapParent,world){
   const identity=value=>{if(!value||typeof value!=='object')return 0;if(!identities.has(value))identities.set(value,++nextIdentity);return identities.get(value);};
   function sync(loop,lines=[]){
     if(disposed)return false;
-    const allPieces=loop?.segments??loop?.pieces??[],byId=new Map(lines.map(line=>[line.id,line]));
+    const allPieces=physicalPieces(loop?.segments??loop?.pieces??[]),byId=new Map(lines.map(line=>[line.id,line]));
     const pieces=allPieces.length<=MAX_PIECES?allPieces.map(piece=>({...piece,line:byId.get(piece.lineId)})):[];
     const nextKey=loop?`${loop.id}:${loop.revision??''}:`+pieces.map(piece=>`${piece.lineId}:${piece.start}:${piece.end}:${piece.line?.length}:${piece.line?.geometryRevision??piece.line?.revision??loop.revision??identity(piece.line?.alignment??piece.line?.points)}`).join('|'):'';
     if(nextKey===key)return false;key=nextKey;

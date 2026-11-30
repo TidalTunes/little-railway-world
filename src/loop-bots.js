@@ -2,10 +2,17 @@ import {LOOP_ECONOMY_RULES,loopTrainCost} from './loop-economy-rules.js';
 import {surfaceDistance,surfaceDisplacement,surfaceOffset} from './world-surface.js';
 import {loopBotJunctionOptions} from './loop-bot-junctions.js';
 import {MILITARY_RULES} from './military-simulation.js';
+import {TRAIN_CAR_SPACING} from './train-consist.js';
 
 const DETOURS=[28,-28,44,-44,64,-64];
 const TURNAROUNDS=[28,-28,44,-44].flatMap(offset=>[-.8,.8].flatMap(bias=>[1,-1,2].map(second=>({offset,bias,second}))));
 const ROUTE_VARIANTS=DETOURS.length+TURNAROUNDS.length;
+const cityIdsOf=route=>[...new Set(route.cityIds??route.cars?.map(car=>car.cityId)??[])];
+const serviceKey=(route,home)=>cityIdsOf(route).filter(id=>id!==home).sort().join('|');
+function tripSeconds(route,cityCount){
+  return Math.max(1,(route.length??route.routeLength??0)/LOOP_ECONOMY_RULES.speed+cityCount*(LOOP_ECONOMY_RULES.dwell+
+    LOOP_ECONOMY_RULES.speed/LOOP_ECONOMY_RULES.acceleration+LOOP_ECONOMY_RULES.speed/LOOP_ECONOMY_RULES.deceleration));
+}
 
 /** Keep the same distance-based control count as the player's editor. A small
  * family of bowed corridors gives a return track room beside its outward
@@ -34,10 +41,12 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
     bot:entry.bot??entry,game:entry.game??entry.bot?.game??entry.game,config:entry.config??entry.bot?.config??{},due:index,
     state:'growing-station',targetHouses:6,routes:0,trains:0,partnerId:null,failures:new Map(),probes:new Map(),
     resourceReserve:loopTrainCost(2)+LOOP_ECONOMY_RULES.houseResources,foodReserve:LOOP_ECONOMY_RULES.houseFood,hasFoodRoute:false,hasAlliedRoute:false,growthTarget:null,growthPauseUntil:0,growthPhase:'bootstrap',recruits:0,musterGoal:1,level:0,gatherReserve:0,
+    serviceExpansions:new Map(),
   }));
   const byOwner=new Map(entries.map(entry=>[entry.game.ownerId,entry]));
   const roster=new Map((world.gameplay?.match?.players??[]).map(player=>[player.id,player]));
   const foodCities=new Set((world.gameplay?.farmVillages?.cities??[]).map(city=>city.id));
+  const congestedUntil=new Map();
   const allied=(a,b)=>a===b||session.areAllied?.(a,b)||!!match&&roster.get(a)?.teamId!=null&&roster.get(a)?.teamId===roster.get(b)?.teamId;
   const decisionInterval=match&&entries.length>24?.15:0;
   let elapsed=0,cursor=0,pending=null,disposed=false,nextDecision=0,networkSnapshot=null,networkRevision=null,settlementRevision=null,outgoingSignatures=new Map(),incomingSignatures=new Map(),directedNeighbors=new Map();
@@ -145,7 +154,8 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
       entry.state='growing-station';entry.resourceReserve=Math.max(LOOP_ECONOMY_RULES.houseResources,(6-houses)*LOOP_ECONOMY_RULES.houseResources);entry.foodReserve=Math.max(LOOP_ECONOMY_RULES.houseFood,(6-houses)*LOOP_ECONOMY_RULES.houseFood);
       entry.targetHouses=6;entry.bot.setPolicy({targetHouses:6,logReserve:0});return;
     }
-    const cityState=economy.city(city.id),loops=cityState?.loops??[],fleet=economy.trains,owned=fleet.filter(train=>train.ownerId===ownerId),balance=wallet(entry);
+    const cityState=economy.city(city.id),loops=cityState?.loops??[],fleet=economy.trains,
+      owned=fleet.filter(train=>train.ownerId===ownerId&&(!train.homeCityId||train.homeCityId===city.id)),balance=wallet(entry);
     const snapshot=network(),connections=snapshot.connections??[],cities=snapshot.cities??railways.cities??[],cityById=new Map(cities.map(c=>[c.id,c]));
     refreshJunctions(entry,snapshot,cityById);
     const resourceTypes=new Map([[city.id,'resources']]);
@@ -155,6 +165,34 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
     };
     const idsFor=train=>train.cars?.map(car=>car.cityId)??loops.find(loop=>loop.id===train.loopId)?.cityIds??[];
     const served=new Map();for(const train of owned)for(const id of new Set(idsFor(train)))if(id!==city.id)served.set(id,(served.get(id)??0)+1);
+    // A complete physical itinerary already supplies the connection. Its
+    // city pairs do not each need a separate reverse track.
+    const covered=new Set([...loops.flatMap(loop=>loop.cityIds??[]),...owned.flatMap(idsFor)]);
+    const connectedFood=[...covered].some(id=>id!==city.id&&resourceOf(id)==='food');
+    const connectedAlly=[...covered].some(id=>id!==city.id&&allied(ownerId,cityById.get(id)?.ownerId));
+    const stationTraffic=new Map();
+    for(const train of fleet){
+      const ids=[...new Set(idsFor(train))],route=loops.find(loop=>loop.id===train.loopId)??train;
+      const seconds=tripSeconds(route,ids.length),cars=train.carCount??train.cars?.length??ids.length;
+      const headway=LOOP_ECONOMY_RULES.dwell+cars*TRAIN_CAR_SPACING/LOOP_ECONOMY_RULES.speed+LOOP_ECONOMY_RULES.speed/LOOP_ECONOMY_RULES.deceleration;
+      const congested=train.blocked||train.state==='queued'||train.waitReason==='traffic'||train.waitReason==='station-occupied';
+      for(const id of ids){
+        if(congested)congestedUntil.set(id,elapsed+15);
+        const traffic=stationTraffic.get(id)??{load:0,visits:0};traffic.load+=headway/seconds;traffic.visits+=60/seconds;stationTraffic.set(id,traffic);
+      }
+    }
+    const hasCapacity=loop=>{
+      const ids=cityIdsOf(loop),seconds=tripSeconds(loop,ids.length),headway=LOOP_ECONOMY_RULES.dwell+ids.length*TRAIN_CAR_SPACING/LOOP_ECONOMY_RULES.speed+LOOP_ECONOMY_RULES.speed/LOOP_ECONOMY_RULES.deceleration;
+      return ids.every(id=>{
+        if((congestedUntil.get(id)??0)>elapsed)return false;
+        const traffic=stationTraffic.get(id);
+        // Preserve braking/merging room at shared platforms, including other
+        // owners' trains. Long routes can support more trains than short ones.
+        if((traffic?.load??0)+headway/seconds>.65)return false;
+        const supplier=cityById.get(id),population=supplier?.population??supplier?.houseCount;
+        return resourceOf(id)!=='food'||!Number.isFinite(population)||(traffic?.visits??0)+60/seconds<=population;
+      });
+    };
     entry.trains=owned.length;entry.hasFoodRoute=[...served.keys()].some(id=>resourceOf(id)==='food');
     entry.hasAlliedRoute=[...served.keys()].some(id=>cityById.get(id)?.ownerId!==ownerId&&allied(ownerId,cityById.get(id)?.ownerId));
     paceGrowth(entry);
@@ -165,40 +203,42 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
     // Gold between teammates. Prefer an unserved supplier over duplicate trains.
     const scoreLoop=loop=>{
       const destinations=(loop.cityIds??[]).filter(id=>id!==city.id);let score=0;
+      const key=serviceKey(loop,city.id),same=owned.filter(train=>serviceKey({cityIds:idsFor(train)},city.id)===key),last=entry.serviceExpansions.get(key);
+      const laps=same.reduce((sum,train)=>sum+(train.laps??0),0);
+      const proven=same.length>0&&same.every(train=>(train.laps??0)>0)&&laps>=(last?.laps??0)+2&&elapsed>=(last?.time??0)+tripSeconds(loop,cityIdsOf(loop).length);
       for(const id of destinations){
         const copies=served.get(id)??0,other=cityById.get(id),type=resourceOf(id);
-        if(type==='food')score+=!entry.hasFoodRoute?200:copies===0?20:food<6&&(militaryEnabled||houses>=12)&&copies<2&&gold>=20?90:0;
+        if(type==='food')score+=!entry.hasFoodRoute?200:copies===0?20:proven&&food<LOOP_ECONOMY_RULES.houseFood*3&&(militaryEnabled||houses>=12)&&gold>=20?90:0;
         else if(other&&allied(ownerId,other.ownerId)){
           const inbound=fleet.filter(train=>train.ownerId===other.ownerId&&idsFor(train).includes(city.id)).length;
-          score+=copies===0?100:copies<inbound&&gold>=8?45:0;
+          score+=copies===0?100:proven&&copies<inbound&&gold>=8?45:0;
         }else if(!match&&copies===0)score+=55;
       }
       return score-(loop.length??0)*.015;
     };
-    const candidates=loops.map(loop=>({loop,score:scoreLoop(loop)})).filter(candidate=>candidate.score>0&&
-      // Six stations are plenty for a readable local railway; never build a
-      // gigantic incidental circuit when a compact one serves the same need.
-      (candidate.loop.cityIds?.length??2)<=6).sort((a,b)=>b.score-a.score||(a.loop.length??0)-(b.loop.length??0)||a.loop.id.localeCompare(b.loop.id));
-    const fleetCap=houses>=12?5:3;
-    if(owned.length<fleetCap&&candidates.length){
+    const distinctServices=new Map();
+    for(const loop of loops){const key=serviceKey(loop,city.id),previous=distinctServices.get(key);if(key&&(!previous||loop.length<previous.length))distinctServices.set(key,loop);}
+    const candidates=[...distinctServices.values()].map(loop=>({loop,score:scoreLoop(loop)})).filter(candidate=>candidate.score>0)
+      .sort((a,b)=>b.score-a.score||(a.loop.length??0)-(b.loop.length??0)||a.loop.id.localeCompare(b.loop.id));
+    if(candidates.length){
       const ranked=candidates.filter(({loop})=>{
         const fare=loop.departureGold??Math.max(0,(loop.cityIds?.length??2)-1)*LOOP_ECONOMY_RULES.pickupGold;
-        return Number.isSafeInteger(fare)&&fare>=0&&Number.isFinite(gold)&&gold>=fare*(owned.length?4:1);
+        return Number.isSafeInteger(fare)&&fare>=0&&Number.isFinite(gold)&&gold>=fare*(owned.length?4:1)&&hasCapacity(loop);
       });
       if(ranked.length){
         const next=ranked[0].loop,cost=next.cost??loopTrainCost(next.cityIds?.length??2);
         work(entry,{targetHouses:owned.length?15:Math.max(6,houses),reserve:cost,freeze:!owned.length});
         const purchased=economy.buyTrain(city.id,next.id,ownerId);
-        if(purchased.ok){entry.trains++;stats.trains++;entry.state='trading';if(next.cityIds?.some(id=>resourceOf(id)==='food'))entry.hasFoodRoute=true;paceGrowth(entry);work(entry,{targetHouses:15,reserve:LOOP_ECONOMY_RULES.houseResources});}
+        if(purchased.ok){entry.serviceExpansions.set(serviceKey(next,city.id),{time:elapsed,laps:owned.filter(train=>serviceKey({cityIds:idsFor(train)},city.id)===serviceKey(next,city.id)).reduce((sum,train)=>sum+(train.laps??0),0)});entry.trains++;stats.trains++;entry.state='trading';if(next.cityIds?.some(id=>resourceOf(id)==='food'))entry.hasFoodRoute=true;paceGrowth(entry);work(entry,{targetHouses:15,reserve:LOOP_ECONOMY_RULES.houseResources});}
         else entry.state='saving-train';
         return;
       }
       // Lack of fares must not stop connecting allies that can pay this city.
-      entry.state='saving-fare';work(entry,{targetHouses:15,reserve:loopTrainCost(2)});
+      entry.state=candidates.some(({loop})=>hasCapacity(loop))?'saving-fare':'waiting-capacity';work(entry,{targetHouses:15,reserve:loopTrainCost(2)});
     }
     if(pending)return;
     const coverage=match?(railways.rangeCities?.(ownerId)??[city]):[city];
-    let available=cities.filter(other=>other.id!==city.id&&other.level>=2&&coverage.some(center=>distance(center,other)<=railways.maxConnectionDistance)&&
+    let available=cities.filter(other=>other.id!==city.id&&!covered.has(other.id)&&other.level>=2&&coverage.some(center=>distance(center,other)<=railways.maxConnectionDistance)&&
       (!match||resourceOf(other.id)==='food'||allied(ownerId,other.ownerId)));
     const links=other=>({out:connections.some(link=>link.from===city.id&&link.to===other.id),back:connections.some(link=>link.from===other.id&&link.to===city.id)});
     function foodReturnPath(start,end){
@@ -221,7 +261,7 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
     for(const other of available){
       const pair=links(other);if(pair.out&&pair.back)continue;
       const partnerNeedsFood=byOwner.has(other.ownerId)&&!byOwner.get(other.ownerId).hasFoodRoute;
-      if(entry.hasFoodRoute&&!partnerNeedsFood)continue;
+      if(connectedFood&&!partnerNeedsFood)continue;
       const alternatives=[];
       if(!pair.out){const path=foodReturnPath(other.id,city.id);if(path)alternatives.push({from:city.id,to:other.id,path});}
       if(!pair.back){const path=foodReturnPath(city.id,other.id);if(path)alternatives.push({from:other.id,to:city.id,path});}
@@ -232,8 +272,8 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
     const incomplete=available.filter(other=>{const pair=links(other),route=routeFor(other),key=`${route.from}>${route.to}`;return (pair.out!==pair.back||foodClosures.has(other.id))&&!(retryAt(entry,key)>elapsed);});
     if(incomplete.length)available=incomplete;
     else available=available.filter(other=>{
-      if(resourceOf(other.id)==='food')return !entry.hasFoodRoute;
-      return !entry.hasAlliedRoute||houses>=12&&!(served.get(other.id)>0);
+      if(resourceOf(other.id)==='food')return !connectedFood;
+      return !connectedAlly||houses>=12&&!(served.get(other.id)>0);
     });
     const score=other=>{
       const pair=links(other),type=resourceOf(other.id),friendly=allied(ownerId,other.ownerId);
@@ -298,6 +338,6 @@ export function createLoopBots(world,{session,bots,railways,economy,onRailBuild=
     snapshot(){return entries.map(entry=>({id:entry.config.id,ownerId:entry.game.ownerId,profile:'team-trader',...strategy(entry.game.ownerId),
       routes:entry.routes,partnerId:entry.partnerId,failedPairs:entry.failures.size}));},
     get stats(){return {...stats};},get planning(){return Boolean(pending);},
-    dispose(){disposed=true;pending=null;for(const entry of entries){entry.failures.clear();entry.probes.clear();}},
+    dispose(){disposed=true;pending=null;congestedUntil.clear();for(const entry of entries){entry.failures.clear();entry.probes.clear();entry.serviceExpansions.clear();}},
   };
 }
