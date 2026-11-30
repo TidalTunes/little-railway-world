@@ -35,7 +35,7 @@ test('physical circuit benchmarks account for finite stocks, supplier payments a
     assert.ok(row.laps>=1,`${row.scenario} ${row.strategy} completes its physical loop`);
     assert.deepEqual(row.populationProduction,{resources:120,food:0},'six residents produce on both daytime minute ticks');
     assert.equal(row.accounting.resources.produced,240);assert.equal(row.accounting.food.produced,12);
-    assert.equal(row.trainCost,loopTrainCost(row.cityCount));assert.equal(row.trainCost,100);
+    assert.equal(row.trainCost,loopTrainCost(row.cityCount));assert.equal(row.trainCost,50);
     assertConserved(row);
     assert.ok(row.firstLap>row.length/RULES.speed,'acceleration and station pauses extend physical journey time');
     const stopAllowance=row.cityCount*(RULES.dwell+RULES.speed/RULES.acceleration+RULES.speed/RULES.deceleration)+2;

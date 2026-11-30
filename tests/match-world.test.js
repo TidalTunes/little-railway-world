@@ -45,22 +45,45 @@ for(const [label,source,network,rules]of [['island',input,world,MATCH_RULES],['a
       const team=network.gameplay.match.teams[index];
       assert.equal(city.ownerId,'village-gray');assert.equal(city.level,2);assert.equal(city.houseCount,6);assert.equal(city.bot,true);
       assert.ok(surfaceDistance(network,city,team.center)<(label==='island'?Math.min(network.bounds.width,network.bounds.depth)/2:450));
-      if(label==='island')assert.ok(network.gameplay.match.players.some(player=>player.teamId===team.id&&surfaceDistance(network,player.starterHouse,city)<=140),'each team has an opening food partner within railway range');
+      if(label==='island')assert.ok(network.gameplay.match.players.some(player=>player.teamId===team.id&&surfaceDistance(network,player.starterHouse,city)<=network.gameplay.railwayMaxDistance),'each team has an opening food partner within railway range');
       for(const house of villages.houses.filter(h=>h.cityId===city.id))assert.deepEqual(worldSurface(network,house.x,house.z),{type:'ground',height:0});
     }
   });
 }
 
-test('default roster uses a compact varied island with four separated team regions',()=>{
+test('default match doubles each island dimension without adding cities or enlarging assets',()=>{
   assert.deepEqual([MATCH_RULES.teams,MATCH_RULES.playersPerTeam],[4,4]);
   assert.deepEqual([EARTH_MATCH_RULES.teams,EARTH_MATCH_RULES.playersPerTeam],[12,12]);
   assert.equal(world.surface??null,null);
-  const island=createFrontierIsland({seed:input.seed});
-  for(const key of ['bounds','outline','mountains','rivers','biomes'])assert.deepEqual(input[key],island[key],'starting homes preserve the authored island geography');
+  const oldIsland=createFrontierIsland({seed:input.seed}),island=createFrontierIsland({seed:input.seed,scale:2});
+  for(const key of ['bounds','outline','mountains','rivers','biomes'])assert.deepEqual(input[key],island[key],'starting homes preserve the scaled island geography');
+  assert.equal(world.bounds.width,oldIsland.bounds.width*2);assert.equal(world.bounds.depth,oldIsland.bounds.depth*2);
+  assert.equal(world.gameplay.match.players.length,16);assert.equal(world.gameplay.farmVillages.cities.length,4);
+  assert.equal(world.gameplay.farmVillages.houses.length,24);
+  for(const home of [...world.gameplay.match.players.map(player=>player.starterHouse),...world.gameplay.farmVillages.houses]){
+    assert.equal(home.width,2.2);assert.equal(home.depth,2.2);assert.equal(home.scale,1);
+  }
+  for(const city of world.gameplay.farmVillages.cities)assert.equal(city.radius,8.6);
+  for(const player of world.gameplay.match.players)assert.ok(Math.abs(surfaceDistance(world,player.starterHouse,player.spawn)-3.4)<1e-8);
   const shortestSide=Math.min(world.bounds.width,world.bounds.depth),teams=world.gameplay.match.teams;
-  assert.ok(world.bounds.width<600&&world.bounds.depth<600,'test map fits a compact battlefield');
+  assert.deepEqual(teams.map(team=>team.center),[{x:-214,z:-80},{x:200,z:-170},{x:-216,z:164},{x:190,z:190}]);
   for(const [index,team]of teams.entries())for(const other of teams.slice(0,index))assert.ok(surfaceDistance(world,team.center,other.center)>shortestSide/4,'teams occupy separate regions');
   assert.ok(new Set(world.gameplay.match.players.map(player=>player.biome)).size>=3,'starts exercise varied terrain');
+});
+
+test('doubled settlement spacing retains local trade coverage without changing other map ranges',()=>{
+  assert.equal(input.gameplay.railwayMaxDistance,280);assert.equal(earthInput.gameplay.railwayMaxDistance,undefined);
+  assert.equal(EARTH_MATCH_RULES.homeSpacing,38);assert.equal(MATCH_RULES.homeSpacing,76);
+  for(const seed of ['island-match-v1','another-match',19]){
+    const map=createMatchWorld({seed}),players=map.gameplay.match.players,villages=map.gameplay.farmVillages.cities;
+    for(const team of map.gameplay.match.teams){
+      const homes=players.filter(player=>player.teamId===team.id).map(player=>player.starterHouse),village=villages.find(city=>city.id===`farm-village:match:${team.id}`);
+      assert.ok(homes.some(home=>surfaceDistance(map,home,village)<map.gameplay.railwayMaxDistance));
+      for(const home of homes)assert.ok(homes.some(other=>home!==other&&surfaceDistance(map,home,other)<map.gameplay.railwayMaxDistance),'every founder has an allied trading partner');
+      assert.ok(homes.every(home=>surfaceDistance(map,home,village)>=72),'villages are spread out with the founders');
+    }
+    assert.deepEqual(map.gameplay.military,{enabled:true,startResources:200,startFood:12,startGold:50});
+  }
 });
 
 test('archived Earth teams retain distinct continental regions',()=>{

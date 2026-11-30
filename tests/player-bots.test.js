@@ -6,7 +6,6 @@ import {createSettlementSession} from '../src/settlement-session.js';
 import {createSettlementWorld} from '../src/settlement-world.js';
 import {generateWorld,generateWorldRegion} from '../src/world-model.js';
 import {preparePlayerBotScenery} from '../src/player-bot-world.js';
-import {createMatchWorld} from '../src/match-world.js';
 import {LOOP_ECONOMY_RULES} from '../src/loop-economy-rules.js';
 
 const flat=()=>({type:'ground',height:0});
@@ -169,14 +168,16 @@ test('completed reserves resume gathering after another system spends them witho
   assert.equal(game.logs,bot.stats.logsEarned-spent);assert.equal(game.houses.length,1);
 });
 
-test('the dense default forest founder clears its own blueprint and keeps searching while other towns change',()=>{
-  const world=generateWorld(createMatchWorld({seed:'island-match-v1'}),{detail:'network'});preparePlayerBotScenery(world,generateWorldRegion);
-  let bot,otherTownRevision=0;
-  const session=createSettlementSession(world,{getActors:()=>bot?[bot.position]:[]});
-  const {config,game}=session.bots.find(entry=>entry.game.ownerId==='team-03-player-04');
-  const village=world.gameplay.farmVillages,scenery=[...world.gameplay.botScenery,...village.houses,...village.buildings,...village.farms];
-  bot=createPlayerBot(world,game,{config,getPlacements:()=>[...scenery,...session.buildings],
-    getRevision:()=>`${session.spatialRevision}:${otherTownRevision}`,coarseUpdates:true,policy:{targetHouses:6}});
+test('a dense forest founder clears its own blueprint and keeps searching while other towns change',()=>{
+  const config=configuration(),world={seed:'dense-forest-builder',gameplay:{...config,economy:'loops'}},scenery=[];
+  // This forest is deliberately independent of the default map's scale and
+  // seed: nearby foundations are occupied, with room to walk between trunks.
+  for(let x=-12;x<=12;x+=2.4)for(let z=-12;z<=12;z+=2.4){
+    if(Math.hypot(x,z)>2.8)scenery.push({id:`dense-tree:${x}:${z}`,kind:'tree',x,y:0,z,scale:1,radius:.85});
+  }
+  const game=createSettlementGame(world,{config,surfaceAt:flat});let otherTownRevision=0;
+  const bot=createPlayerBot(world,game,{config,surfaceAt:flat,getPlacements:()=>scenery,
+    getRevision:()=>`${game.spatialRevision}:${otherTownRevision}`,coarseUpdates:true,policy:{targetHouses:6}});
   // Persistent changes in other towns must not restart this founder's bounded
   // site search before it can finish clearing its own dense forest opening.
   for(let time=0;time<150&&game.houses.length<6;time+=.25){otherTownRevision++;bot.update(.25);}

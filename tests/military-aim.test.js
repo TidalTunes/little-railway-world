@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {Group,Ray,Vector3} from 'three';
 import {createMilitaryAim} from '../src/military-aim.js';
 import {createWalkingPlayer} from '../src/walking-player.js';
+import {createRailCollisionWorld} from '../src/rail-collision.js';
 import {surfaceChartCoordinates,surfaceFrame,surfacePoint,surfaceOffset} from '../src/world-surface.js';
 
 const world={outline:[[-100,-100],[100,-100],[100,100],[-100,100]],mountains:[],rivers:[],lines:[],stations:[],placements:[],river:{points:[],width:0,y:-1.2}};
@@ -78,4 +79,28 @@ test('noncombat founders cannot occlude the crosshair or shorten a shot behind t
   assert.equal(clear.unitId,'target');assert.deepEqual(behind,clear);
   const sky=pick({ray,unit:shooter,units:[],range:20}),founderOnly=pick({ray,unit:shooter,units:[founder],range:20});
   assert.equal(sky.hit,'range');assert.deepEqual(founderOnly,sky);
+});
+
+test('crosshairs stop on moving carriages and recover the target as the train clears',()=>{
+  let trains=[{active:true,carPoses:[{x:0,y:0,z:5,angle:Math.PI/2}]}];
+  const rails=createRailCollisionWorld(world,{getLines:()=>[],getTrains:()=>trains});
+  const pick=createMilitaryAim(world),enemy={id:'target',kind:'tank',x:0,y:0,z:10,hp:28,radius:1.35},ray=toward([0,.8,-3],[0,.8,10]);
+  try{
+    const blocked=pick({ray,unit:shooter,units:[enemy],railCollisions:rails,range:20});
+    assert.equal(blocked.hit,'obstacle');assert.ok(blocked.point.z<5);
+    trains=[];rails.refresh();
+    assert.equal(pick({ray,unit:shooter,units:[enemy],railCollisions:rails,range:20}).unitId,enemy.id);
+  }finally{rails.dispose();}
+});
+
+test('rail decks stop shots at their real height while allowing shots under a raised bridge',()=>{
+  const line={id:'bridge',points:[{x:-10,y:3,z:5},{x:10,y:3,z:5}],distances:[0,20]};
+  const rails=createRailCollisionWorld(world,{getLines:()=>[line]});
+  const pick=createMilitaryAim(world);
+  try{
+    const blocked=pick({ray:toward([0,3.5,0],[0,2.5,10]),unit:shooter,railCollisions:rails,range:20});
+    assert.equal(blocked.hit,'obstacle');assert.ok(blocked.point.z<6);
+    const clear=pick({ray:toward([0,.8,0],[0,.8,10]),unit:shooter,railCollisions:rails,range:20});
+    assert.equal(clear.hit,'range');
+  }finally{rails.dispose();}
 });

@@ -6,7 +6,7 @@ const wrap=(distance,length)=>((distance%length)+length)%length;
  * after the engine, including stations just before home across the loop seam.
  * Sort those physical alignments, rather than teleporting the train backwards
  * to the next city label. Simultaneous alignments load together in motion. */
-export function createCircuitConsist(loop,homeCityId){
+export function createCircuitConsist(loop,homeCityId,{carCityIds=null}={}){
   const length=loop?.length;if(!Number.isFinite(length)||length<=0)return null;
   const home=loop.stops?.find(stop=>stop.cityId===homeCityId&&Number.isFinite(stop.distance));if(!home)return null;
   const origin=wrap(home.distance,length),seen=new Set([homeCityId]);
@@ -15,6 +15,10 @@ export function createCircuitConsist(loop,homeCityId){
   const unique=[home];
   for(const stop of ordered)if(!seen.has(stop.cityId)){seen.add(stop.cityId);unique.push(stop);}
   if((loop.cityIds??[]).some(id=>!seen.has(id)))return null;
+  if(carCityIds){
+    if(carCityIds.length!==unique.length||carCityIds[0]!==homeCityId||new Set(carCityIds).size!==unique.length||carCityIds.some(id=>!seen.has(id)))return null;
+    unique.sort((a,b)=>carCityIds.indexOf(a.cityId)-carCityIds.indexOf(b.cityId));
+  }
   const cars=unique.map((stop,index)=>{
     const offset=index*TRAIN_CAR_SPACING,stationDistance=wrap(stop.distance,length),distance=wrap(stationDistance-origin+offset,length);
     return {index,cityId:stop.cityId,stationId:stop.stationId??null,offset,stationDistance,

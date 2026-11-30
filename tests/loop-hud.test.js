@@ -75,9 +75,9 @@ test('purchase button and Enter action share explicit selection and affordabilit
   try{
     assert.equal(hud.buySelected(),false);
     hud.update({...props,selectedLoopId:null});assert.equal(hud.root.hidden,false);assert.equal(nodes.route.hidden,true);assert.equal(nodes.city.hidden,false);assert.equal(hud.buySelected(),false);
-    hud.update({...props,resources:{resources:99}});assert.equal(hud.selectedLoopId,loop.id);assert.equal(nodes.buy.disabled,true);assert.equal(nodes.shortfall.hidden,false);assert.equal(nodes.shortfall.textContent,'1 more resources');
+    hud.update({...props,resources:{resources:49}});assert.equal(hud.selectedLoopId,loop.id);assert.equal(nodes.buy.disabled,true);assert.equal(nodes.shortfall.hidden,false);assert.equal(nodes.shortfall.textContent,'1 more resources');
     assert.equal(hud.buySelected(),false);nodes.buy.dispatch('click');assert.equal(buys.length,0);
-    hud.update(props);assert.equal(nodes.buy.disabled,false);assert.equal(nodes.shortfall.hidden,true);assert.equal(nodes.cost.textContent,'100');assert.equal(nodes.buy.getAttribute('aria-label'),'Add train · 100 resources. Per stocked destination: takes 10 Resources and brings 20 home, or takes 1 Food and brings 2 home. Reserves 1 Gold per lap at departure. Empty stops refund their fare. A train without enough Gold at departure is destroyed.');
+    hud.update(props);assert.equal(nodes.buy.disabled,false);assert.equal(nodes.shortfall.hidden,true);assert.equal(nodes.cost.textContent,'50');assert.equal(nodes.buy.getAttribute('aria-label'),'Add train · 50 resources. Per stocked destination: takes 10 Resources and brings 20 home, or takes 1 Food and brings 2 home. Reserves 1 Gold per lap at departure. Empty stops refund their fare. A train without enough Gold at departure is destroyed.');
     assert.equal(hud.buySelected(),true);nodes.buy.dispatch('click');assert.deepEqual(buys,[[city.id,loop.id],[city.id,loop.id]]);
     hud.update({...props,selectedLoopId:'removed'});assert.equal(hud.selectedLoopId,null);assert.equal(hud.buySelected(),false);
     const foreign={...city,ownerId:'coral'};hud.update({...props,city:foreign,ownCity:foreign});assert.equal(hud.buySelected(),false);assert.equal(nodes.buy.disabled,true);
@@ -124,7 +124,7 @@ test('route details show finite pickups, flat purchase price and reserved Gold w
   const {hud,nodes,props}=fixture();
   try{
     hud.update(props);assert.doesNotMatch(nodes.buy.title,/bonus|earn|upkeep|debt|per cargo car/i);
-    assert.match(nodes.buy.title,/100 resources/);assert.match(nodes.buy.title,/takes 10 Resources and brings 20 home, or takes 1 Food and brings 2 home/);
+    assert.match(nodes.buy.title,/50 resources/);assert.match(nodes.buy.title,/takes 10 Resources and brings 20 home, or takes 1 Food and brings 2 home/);
     assert.match(nodes.fare.title,/Reserves 1 Gold per lap/);assert.equal(nodes.departure.textContent,'1 / lap');assert.equal(nodes.status.hidden,true);
     hud.update({...props,selectedLoopId:null});assert.equal(nodes.operation.hidden,true);assert.equal(nodes.city.textContent.trim(),'Resources');
     hud.update({...props,selectedLoopId:null,city:{...city,neutral:true,resource:'food',ownerId:'gray',stock:{food:13}}});assert.match(nodes.city.textContent,/Food.*13/);assert.match(nodes.city.innerHTML,/13 Food available/);
@@ -139,6 +139,8 @@ test('live route status updates independently from the price and permits buying 
     hud.update({...props,trains:[{...train,active:true,state:'moving',blocked:true,waitReason:'traffic'}]});assert.equal(nodes.status.textContent,'1 in traffic');
     hud.update({...props,trains:[{...train,active:true,state:'dwell'}]});assert.equal(nodes.status.textContent,'1 loading');
     hud.update({...props,trains:[{...train,active:true,state:'moving'}]});assert.equal(nodes.status.textContent,'1 running');
+    hud.update({...props,trains:[{...train,loopId:'optimized',purchasedLoopId:loop.id,active:true,state:'moving'}]});assert.equal(nodes.status.textContent,'1 running','replanning preserves the purchased service status');
+    hud.update({...props,trains:[{...train,loopId:'optimized',purchasedLoopId:loop.id,active:true,state:'waiting-route',waitReason:'route-unavailable'}]});assert.equal(nodes.status.textContent,'1 awaiting route');
     hud.update({...props,trains:[]});assert.equal(nodes.status.hidden,true);
   }finally{hud.dispose();}
 });

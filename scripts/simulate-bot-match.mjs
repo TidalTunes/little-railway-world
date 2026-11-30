@@ -11,6 +11,7 @@ import {surfaceDistance} from '../src/world-surface.js';
 import {createLoopBots} from '../src/loop-bots.js';
 import {createPlayerBot} from '../src/player-bots.js';
 import {createMilitarySimulation} from '../src/military-simulation.js';
+import {createRailCollisionWorld} from '../src/rail-collision.js';
 
 /** Real match rules and authored terrain, without a renderer, browser or server.
  * No fixture capital: founders walk, harvest, construct and pay ordinary costs.
@@ -38,8 +39,16 @@ export async function simulateBotMatch({seconds=900,seed='island-match-v1',comba
     spendResources:amount=>economy.spendResources(game.ownerId,amount),creditResources:amount=>economy.creditResources(game.ownerId,amount)});
   for(const {config,game}of session.bots)bots.push(createPlayerBot(world,game,{config,getPlacements,getRevision:()=>`${session.spatialRevision}:${resourceWork.placementRevision}`,
     getRole:()=>session.playerRole(game.ownerId),coarseUpdates:true}));
-  function syncRails(){const data=railways.snapshot();infrastructure={revision:data.revision,buildings:data.stations,paths:data.paths,
-    clearedPlacementIds:data.clearedPlacementIds,corridors:data.reservations.filter(item=>item.kind==='rail-corridor')};}
+  let railRevision=-1,railLines=world.lines??[],collisionTrains=[];const committedRailLines=new Map();
+  function syncRails(){
+    if(railRevision===railways.revision)return;
+    const data=railways.snapshot();railRevision=data.revision;
+    for(const line of data.lines)if(!committedRailLines.has(line.id))committedRailLines.set(line.id,line);
+    railLines=[...world.lines??[],...data.lines.map(line=>committedRailLines.get(line.id))];
+    infrastructure={revision:data.revision,buildings:data.stations,paths:data.paths,
+      clearedPlacementIds:data.clearedPlacementIds,corridors:data.reservations.filter(item=>item.kind==='rail-corridor')};
+  }
+  syncRails();
   const coordinator=createLoopBots(world,{session,bots,railways,economy,onRailBuild:syncRails});
   let cityRevision=-1,cities=[];
   function getCities(){
@@ -50,7 +59,8 @@ export async function simulateBotMatch({seconds=900,seed='island-match-v1',comba
     return cities;
   }
   const collisionSource=createMilitaryCollisionSource(world,{session,getExtraPlacements:()=>resourceWork.placements,getExtraRevision:()=>resourceWork.placementRevision});
-  const military=combat?createMilitarySimulation(world,{getCities,getPlacements:collisionSource,
+  const railCollisions=combat?createRailCollisionWorld(world,{getLines:()=>railLines,getTrains:()=>collisionTrains}):null;
+  const military=combat?createMilitarySimulation(world,{getCities,getPlacements:collisionSource,railCollisions,
     getAccount:id=>accounts.get(id),botOwners:session.bots.map(entry=>entry.game.ownerId),getBotStrategy:id=>coordinator.strategy?.(id),
     onBotRecruit:(id,kind)=>coordinator.recordRecruitment?.(id,kind)}):null;
   const events={},timeline=[],militaryPurchases={},first={};
@@ -69,12 +79,16 @@ export async function simulateBotMatch({seconds=900,seed='island-match-v1',comba
       delivered:eco.stats.delivered,military:military?.stats,events:{...events},bots:strategy.map(entry=>({ownerId:entry.ownerId,state:entry.state,partner:entry.partnerId}))};
     if(save){timeline.push(result);onProgress?.(result);}return result;
   }
+  try{
   for(;elapsed<seconds;elapsed+=.25){
     for(const game of games)game.updateHarvesting(.25);
     for(const bot of bots)bot.update(.25);
     if(railways.synchronizeStations().changed)syncRails();
     resourceWork.update(.25,{dayPhase:elapsed%600>=300?'night':'day'});resourceWork.drainEvents();
     economy.update(.25);coordinator.update(.25);
+    // The production controller shares one current fleet snapshot with all
+    // military ticks in a frame. Keep that identity stable here as well.
+    if(railCollisions)collisionTrains=economy.trains;
     for(const event of economy.drainEvents())record(event);
     if(military){
       for(const bot of bots){const p=military.match.player(bot.game.ownerId);if(p?.role==='hybrid'&&p.unitId===p.avatarId){const pose=bot.snapshot();military.syncPlayerAvatar(p.id,{...pose.position,heading:pose.heading,speed:pose.speed,swingTime:pose.swingTime});}}
@@ -93,10 +107,11 @@ export async function simulateBotMatch({seconds=900,seed='island-match-v1',comba
     }
     if((elapsed+.25)%300===0)report(elapsed+.25);
   }
-  inspect?.({world,session,bots,railways,economy,coordinator,military});
+  inspect?.({world,session,bots,railways,economy,coordinator,military,railCollisions});
   const result={seed,combat,seconds,first,militaryPurchases,timeline,final:report(elapsed,false),strategy:coordinator.snapshot(),militaryBots:military?.botStates,
     builders:bots.map(bot=>bot.snapshot()),economy:economy.snapshot().stats};
-  coordinator.dispose();military?.dispose();resourceWork.dispose();return result;
+  return result;
+  }finally{coordinator.dispose();military?.dispose();railCollisions?.dispose();resourceWork.dispose();}
 }
 if(process.argv[1]&&fileURLToPath(import.meta.url)===process.argv[1]){
   const seconds=Number(process.argv.find(arg=>arg.startsWith('--seconds='))?.slice(10)??900);

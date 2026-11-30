@@ -12,12 +12,12 @@ export function createRailTraffic({sample,spacing=2.6,deceleration=6}={}){
   let steps=0,samples=0,blocked=0;
   const point={x:0,y:0,z:0,tangent:{x:0,y:0,z:1}};
   function cellsAt(train,distance){
-    const length=train.routeLength??train.loop?.length;
-    const route=train.loop??train.route??train;
+    const length=train.trafficRoute?.length??train.routeLength??train.loop?.length;
+    const route=train.trafficRoute??train.loop??train.route??train;
     let cache=routes.get(route);if(!cache){cache=new Map();routes.set(route,cache);}
-    const bucket=Math.floor(wrap(distance+(train.origin??0),length)/SAMPLE);
+    const bucket=Math.floor(wrap(distance+(train.trafficOrigin??train.origin??0),length)/SAMPLE);
     let cells=cache.get(bucket);if(cells)return cells;
-    const at=bucket*SAMPLE-(train.origin??0),p=sample(train,at,point);samples++;
+    const at=bucket*SAMPLE-(train.trafficOrigin??train.origin??0),p=sample(train,at,point);samples++;
     if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.z))return [];
     // Padding covers the half-metre sampling interval, curved track and the
     // entire width of a carriage, making the grid conservatively collision-safe.
@@ -30,7 +30,7 @@ export function createRailTraffic({sample,spacing=2.6,deceleration=6}={}){
   }
   const tail=train=>Math.max(0,(train.carCount??train.cars?.length??1)-1)*spacing+HALF_CAR;
   function canFit(train){
-    const route=train.loop??train.route??train,length=train.routeLength??route.length,count=train.carCount??train.cars?.length??1;
+    const route=train.trafficRoute??train.loop??train.route??train,length=train.trafficRoute?.length??train.routeLength??route.length,count=train.carCount??train.cars?.length??1;
     if(!Number.isFinite(length)||length<=0||!Number.isSafeInteger(count)||count<1||length<count*spacing)return false;
     let cached=fits.get(route);if(!cached){cached=new Map();fits.set(route,cached);}if(cached.has(count))return cached.get(count);
     const pose=()=>({x:0,y:0,z:0,tangent:{x:0,y:0,z:1}}),a=pose(),b=pose(),probe=pose();
@@ -57,7 +57,7 @@ export function createRailTraffic({sample,spacing=2.6,deceleration=6}={}){
     // envelopes over a lap once per immutable route/consist length. Adjacent
     // cars use the track's existing curvature/spacing contract.
     for(let d=0;d<length;d+=SAMPLE){
-      const distance=d-(train.origin??0);
+      const distance=d-(train.trafficOrigin??train.origin??0);
       if(!read(distance,a)){cached.set(count,false);return false;}
       for(let car=2;car<count;car++)if(!read(distance-car*spacing,b)||overlaps(a,b)){cached.set(count,false);return false;}
     }
@@ -140,6 +140,6 @@ export function createRailTraffic({sample,spacing=2.6,deceleration=6}={}){
     }
     return moves;
   }
-  return {canFit,canSpawn,step,release,clear(){claims.clear();held.clear();crossings.clear();},get stats(){return {steps,samples,blocked,reservedBlocks:claims.size,trains:held.size,crossings:crossings.stats};}};
+  return {canFit,canSpawn,canReroute:crossings.canReroute,step,release,clear(){claims.clear();held.clear();crossings.clear();},get stats(){return {steps,samples,blocked,reservedBlocks:claims.size,trains:held.size,crossings:crossings.stats};}};
 }
 import {createRailConflictZones} from './rail-conflict-zones.js';

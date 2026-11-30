@@ -25,15 +25,16 @@ export function loopItinerary(loop,home,cities=[]){
   });
 }
 export function loopTrainStatus(trains,loopId,homeCityId){
-  const counts={queued:0,traffic:0,loading:0,moving:0};
+  const counts={queued:0,route:0,traffic:0,loading:0,moving:0};
   for(const train of loopId?trains??[]:[]){
-    if(train.loopId!==loopId||train.homeCityId!==homeCityId)continue;
-    if(train.state==='queued'||train.active===false)counts.queued++;
+    if((train.loopId!==loopId&&train.purchasedLoopId!==loopId)||train.homeCityId!==homeCityId)continue;
+    if(train.state==='waiting-route')counts.route++;
+    else if(train.state==='queued'||train.active===false)counts.queued++;
     else if(train.waitReason==='traffic'||train.blocked)counts.traffic++;
     else if(train.state==='dwell'||train.state==='dwelling')counts.loading++;
     else counts.moving++;
   }
-  const words={queued:'queued',traffic:'in traffic',loading:'loading',moving:'running'};
+  const words={queued:'queued',route:'awaiting route',traffic:'in traffic',loading:'loading',moving:'running'};
   return{counts,label:Object.entries(counts).filter(([,count])=>count).map(([key,count])=>`${count} ${words[key]}`).join(' · ')};
 }
 export function loopHudState({city,ownCity,houses=1,resources={},trains=[],walking=true,ownerId,selectedLoopId,cities=[]}={}){

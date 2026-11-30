@@ -20,8 +20,9 @@ const LAKES=[
 /** A larger authored playground keeps scenery streamed and local. Geographic
  * detail comes from ordinary shores, watersheds and biome districts, not a
  * baked terrain mesh or a map-wide catalogue of individual assets. */
-export function createFrontierIsland({seed='first-settlement-v1'}={}){
-  return{
+export function createFrontierIsland({seed='first-settlement-v1',scale=1}={}){
+  if(!Number.isFinite(scale)||scale<=0)throw new TypeError('Frontier geography scale must be positive and finite');
+  const world={
     name:'The Longshore',seed,bounds:{width:504,depth:396},outline:structuredClone(FRAME),
     camera:{startInDetail:true},density:1.04,minTurnRadius:8,throatLength:4,
     cities:[],connections:[],traffic:{trainCount:0,circuits:[]},
@@ -70,4 +71,17 @@ export function createFrontierIsland({seed='first-settlement-v1'}={}){
     geography:{name:'The Longshore',kind:'frontier-island',version:1,
       description:'A broad island of branching woodlands, a highland pass, twin lakes, fertile river corridors and a dry eastern headland.'},
   };
+  if(scale===1)return world;
+  // Stretch the geographic chart, not assets placed on it. Keep mountain
+  // heights and facet counts unchanged as the surrounding distances grow.
+  const point=([x,z])=>[x*scale,z*scale],ring=points=>points.map(point);
+  return {...world,bounds:{width:world.bounds.width*scale,depth:world.bounds.depth*scale},outline:ring(world.outline),
+    rivers:world.rivers.map(river=>({...river,width:river.width*scale,points:ring(river.points)})),
+    mountains:world.mountains.map(mountain=>compileMountainRange({...mountain.range,id:mountain.id,
+      polygon:ring(mountain.range.polygon),holes:mountain.range.holes.map(ring),
+      ridges:mountain.range.ridges.map(ridge=>({...ridge,width:ridge.width*scale,
+        points:ridge.points.map(p=>({...p,x:p.x*scale,z:p.z*scale}))})),
+      cellSize:mountain.range.cellSize*scale,edgeWidth:mountain.range.edgeWidth*scale})),
+    biomes:{...world.biomes,sites:world.biomes.sites.map(site=>({...site,x:site.x*scale,z:site.z*scale})),
+      geography:Object.fromEntries(Object.entries(world.biomes.geography).map(([key,polygons])=>[key,polygons.map(polygon=>polygon.map(ring))]))}};
 }

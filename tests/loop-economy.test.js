@@ -118,8 +118,8 @@ function until(economy,predicate,maxSeconds=80){
 }
 function treasury(economy){const snapshot=economy.snapshot();return snapshot.owners.reduce((sum,o)=>sum+o.gold,0)+snapshot.trains.reduce((sum,t)=>sum+t.escrowGold,0);}
 
-test('train costs are a flat one hundred Resources and station fares are separate',()=>{
-  for(const n of [1,2,3,8])assert.equal(loopTrainCost(n),100);
+test('train costs are a flat fifty Resources and station fares are separate',()=>{
+  for(const n of [1,2,3,8])assert.equal(loopTrainCost(n),50);
   assert.equal(loopTrainCost(0),Infinity);assert.equal(loopTrackCost(48),10);assert.equal(loopTrackCost(48.01),20);
   const {economy}=fixture();assert.equal(economy.loops('own')[0].departureGold,1);
   assert.equal(LOOP_ECONOMY.speed,5);assert.equal(LOOP_ECONOMY.dwell,1);assert.equal(LOOP_ECONOMY.pickup,2);assert.equal(LOOP_ECONOMY.pickupStock,1);
@@ -129,7 +129,7 @@ test('purchase validates ownership and resources, then destroys a newly purchase
   const open=fixture({closed:false});assert.equal(open.economy.buyTrain('own','circle','teal').code,'no-complete-loop');
   const {economy,game}=fixture();assert.equal(economy.buyTrain('farm','circle','teal').code,'not-your-city');
   assert.equal(economy.buyTrain('own','circle','coral').code,'not-your-city');assert.equal(economy.buyTrain('own','missing','teal').code,'no-complete-loop');
-  game.spendLogs(101);assert.equal(economy.buyTrain('own','circle','teal').code,'not-enough-resources');
+  game.spendLogs(151);assert.equal(economy.buyTrain('own','circle','teal').code,'not-enough-resources');
   game.addLogs(1);game.spendGold(50);const bought=economy.buyTrain('own','circle','teal');assert.equal(bought.ok,true);
   assert.equal(game.logs,0);assert.equal(game.gold,0);assert.equal(economy.trains.length,0);
   const events=economy.drainEvents();assert.deepEqual(events.map(event=>event.type),['train-bought','train-destroyed']);
@@ -137,13 +137,13 @@ test('purchase validates ownership and resources, then destroys a newly purchase
   assert.equal(destroyed.ownerId,'teal');assert.equal(destroyed.homeCityId,'own');assert.equal(destroyed.cityId,'own');
   assert.equal(destroyed.x,10);assert.equal(destroyed.y,0);assert.equal(destroyed.z,0);assert.ok(Number.isFinite(destroyed.angle));
   assert.equal(destroyed.carPoses.length,2);assert.ok(destroyed.cars.every(car=>car.amount===0));
-  assert.equal(economy.snapshot().stats.trainsLost,1);assert.equal(economy.snapshot().stats.trainSpent,100);
+  assert.equal(economy.snapshot().stats.trainsLost,1);assert.equal(economy.snapshot().stats.trainSpent,50);
   game.creditGold(1);economy.update(5);assert.equal(economy.trains.length,0);assert.equal(economy.drainEvents().length,0,'destroyed trains never rejoin or emit a second explosion');
 });
 
 test('one finite Food plus one trade bonus loads once; held Gold pays and cargo arrives home later',()=>{
   const {economy,game}=fixture({stock:3});assert.ok(economy.buyTrain('own','circle','teal').ok);
-  assert.equal(game.logs,100);assert.equal(game.gold,49);assert.equal(treasury(economy),50);
+  assert.equal(game.logs,150);assert.equal(game.gold,49);assert.equal(treasury(economy),50);
   assert.deepEqual(economy.trains[0].cargo,{resources:0,food:0});
   assert.equal(economy.drainEvents().some(e=>['pickup','station-payment','delivery'].includes(e.type)),false);
   const stopped=until(economy,()=>economy.trains[0].state==='dwell');
@@ -157,7 +157,7 @@ test('one finite Food plus one trade bonus loads once; held Gold pays and cargo 
   const location=stationEvents.find(e=>e.type==='pickup');assert.equal(location.amount,2);assert.equal(location.stockTaken,1);assert.equal(location.minted,1);assert.equal(location.stationId,'farm-station');assert.equal(location.x,-10);
   assert.ok(Math.abs(stopped.carPoses[1].x-location.x)<1e-8);assert.ok(Math.abs(stopped.carPoses[1].z-location.z)<1e-8);
   economy.update(.8);assert.equal(economy.trains[0].simulationDistance,stopped.simulationDistance);assert.equal(economy.drainEvents().length,0);
-  until(economy,()=>economy.trains[0].laps===1);assert.equal(game.food,14);assert.equal(game.logs,100);assert.equal(game.gold,49);
+  until(economy,()=>economy.trains[0].laps===1);assert.equal(game.food,14);assert.equal(game.logs,150);assert.equal(game.gold,49);
   assert.equal(economy.trains[0].stopCityId,'own');assert.deepEqual(economy.trains[0].cargo,{resources:0,food:0});
   const returned=economy.drainEvents();assert.equal(returned.filter(e=>e.type==='delivery').length,1);assert.equal(returned.some(e=>e.type==='pickup'),false);
   assert.deepEqual(returned.find(e=>e.type==='delivery').resources,{resources:0,food:2,gold:0});
@@ -168,7 +168,7 @@ test('empty destination refunds its reserved fare without inventing goods or coi
   const {economy,game}=fixture();economy.buyTrain('own','circle','teal');assert.equal(game.gold,49);
   until(economy,()=>economy.trains[0].state==='dwell');assert.equal(game.gold,50);
   assert.equal(economy.trains[0].escrowGold,0);assert.equal(economy.resourcesAt('gray').gold,0);assert.deepEqual(economy.trains[0].cargo,{resources:0,food:0});
-  until(economy,()=>economy.trains[0].laps===1);assert.equal(game.food,12);assert.equal(game.logs,100);
+  until(economy,()=>economy.trains[0].laps===1);assert.equal(game.food,12);assert.equal(game.logs,150);
   const stats=economy.snapshot().stats;assert.equal(stats.goldRefunded,1);assert.equal(stats.goldPaid,0);assert.equal(stats.emptyVisits,1);
   assert.equal(treasury(economy),50);assert.equal(economy.drainEvents().filter(e=>e.type==='pickup').length,0);
 });
@@ -212,11 +212,11 @@ test('foreign pickup deducts player Resources and transfers its fare to that pla
     spendGold(n){if(this.gold<n)return{ok:false};this.gold-=n;return{ok:true};},creditGold(n){this.gold+=n;return{ok:true};},
     addFood(n){this.food+=n;return{ok:true};},spendFood(n){if(this.food<n)return{ok:false};this.food-=n;return{ok:true};}};
   world.gameplay.farmVillages.cities=[];session.bots.push({game:foreign});session.revision++;
-  assert.ok(economy.buyTrain('farm','circle','coral').ok);assert.equal(foreign.logs,100);assert.equal(foreign.gold,49);
+  assert.ok(economy.buyTrain('farm','circle','coral').ok);assert.equal(foreign.logs,150);assert.equal(foreign.gold,49);
   const rates=economy.resourcesAt('teal').rates;assert.ok(rates.gold>0);assert.ok(rates.resources<10);
-  until(economy,()=>economy.trains[0].state==='dwell');assert.equal(game.logs,190);assert.equal(game.gold,51);assert.equal(foreign.logs,100);
+  until(economy,()=>economy.trains[0].state==='dwell');assert.equal(game.logs,190);assert.equal(game.gold,51);assert.equal(foreign.logs,150);
   const payment=economy.drainEvents().find(e=>e.type==='station-payment');assert.equal(payment.ownerId,'teal');assert.equal(payment.cityId,'own');
-  until(economy,()=>economy.trains[0].laps===1);assert.equal(foreign.logs,120);assert.equal(foreign.gold,49);assert.equal(treasury(economy),100);
+  until(economy,()=>economy.trains[0].laps===1);assert.equal(foreign.logs,170);assert.equal(foreign.gold,49);assert.equal(treasury(economy),100);
 });
 
 test('resource pickups require a whole ten-unit stock batch and cannot sell it twice',()=>{
@@ -256,7 +256,7 @@ test('traffic admission queues overlapping purchases and preserves their wallets
   const {economy,game}=fixture({trafficFactory:null,stock:3});
   economy.buyTrain('own','circle','teal');economy.buyTrain('own','circle','teal');
   assert.equal(economy.trains[0].active,true);assert.equal(economy.trains[1].active,false);assert.equal(economy.trains[1].state,'queued');
-  assert.equal(game.gold,49,'a queued purchase has not reserved a trip fare');assert.equal(game.logs,0);
+  assert.equal(game.gold,49,'a queued purchase has not reserved a trip fare');assert.equal(game.logs,100);
   until(economy,()=>economy.trains[1].active);assert.equal(economy.trains[1].state,'moving');assert.equal(game.gold,48);
   assert.ok(economy.trains[0].simulationDistance>economy.trains[1].simulationDistance);
   economy.update(5);assert.ok(economy.trains[1].simulationDistance>0);
@@ -283,7 +283,7 @@ test('game adapters expose the same finite resources, food and Gold wallets',()=
   assert.equal(standalone.resourcesAt().gold,50);assert.deepEqual(game.resourcesAt(),economy.resourcesAt('teal'));
   economy.buyTrain('own','circle','teal');until(economy,()=>economy.trains[0].laps===1);
   assert.deepEqual(game.resourcesAt({x:500,z:500}),economy.resourcesAt('teal'));assert.equal(game.resourcesAt().food,14);assert.equal(game.resourcesAt().gold,49);
-  assert.equal(game.resourcesAt().resources,100);assert.equal(game.resourcesAt().wood,undefined);assert.equal(game.resourcesAt().metal,undefined);
+  assert.equal(game.resourcesAt().resources,150);assert.equal(game.resourcesAt().wood,undefined);assert.equal(game.resourcesAt().metal,undefined);
   const before=game.snapshot();assert.equal(game.spendGold(50).ok,false);assert.deepEqual(game.snapshot(),before);
 });
 
@@ -313,8 +313,8 @@ test('all queued trains that lose departure funds are removed safely in the same
   assert.equal(checks,checked,'funds are checked before claiming a platform');assert.equal(economy.trains.length,0);
   const destroyed=economy.drainEvents();assert.equal(destroyed.length,3);assert.ok(destroyed.every(event=>event.type==='train-destroyed'));
   assert.equal(new Set(destroyed.map(event=>event.trainId)).size,3);assert.deepEqual(released,destroyed.map(event=>event.trainId));
-  const snapshot=economy.snapshot();assert.equal(snapshot.stats.trainsLost,3);assert.equal(snapshot.stats.trainSpent,300);assert.equal(snapshot.cities[0].trains,0);
-  assert.equal(game.logs,200);assert.equal(game.food,12);assert.equal(game.gold,0);assert.equal(economy.resourcesAt('teal').rates.gold,0);
+  const snapshot=economy.snapshot();assert.equal(snapshot.stats.trainsLost,3);assert.equal(snapshot.stats.trainSpent,150);assert.equal(snapshot.cities[0].trains,0);
+  assert.equal(game.logs,350);assert.equal(game.food,12);assert.equal(game.gold,0);assert.equal(economy.resourcesAt('teal').rates.gold,0);
   game.creditGold(50);economy.update(3);assert.equal(economy.trains.length,0);assert.equal(economy.drainEvents().length,0);assert.equal(released.length,3);
 });
 
@@ -333,7 +333,7 @@ test('an unfunded returning train unloads, waits one second, then explodes and c
   const bought=economy.buyTrain('a','circuit','teal');assert.equal(bought.ok,true);economy.update(22);assert.equal(economy.buyTrain('b','circuit','coral').ok,true);
   until(economy,()=>economy.trains[0].laps===1);const stopped=economy.trains[0],arrival=economy.elapsed;
   assert.equal(stopped.state,'dwell');assert.equal(stopped.active,true);assert.equal(stopped.escrowGold,0);assert.equal(stopped.stopCityId,'a');
-  assert.deepEqual(stopped.cargo,{resources:0,food:0});assert.ok(stopped.cars.every(car=>car.amount===0));assert.equal(a.logs,420,'the last cargo was saved before destruction');
+  assert.deepEqual(stopped.cargo,{resources:0,food:0});assert.ok(stopped.cars.every(car=>car.amount===0));assert.equal(a.logs,470,'the last cargo was saved before destruction');
   assert.equal(a.gold,0);assert.equal(treasury(economy),51);const events=economy.drainEvents();assert.equal(events.some(event=>event.type==='train-destroyed'),false);
   economy.update(0,{elapsedSeconds:arrival+.999});assert.equal(economy.trains.find(train=>train.id===bought.trainId).state,'dwell');assert.equal(economy.drainEvents().length,0);
   economy.update(0,{elapsedSeconds:arrival+1});assert.equal(economy.trains.some(train=>train.id===bought.trainId),false);
@@ -343,7 +343,7 @@ test('an unfunded returning train unloads, waits one second, then explodes and c
   assert.equal(a.gold,1,'the visitor reaches the now-clear station and pays the owner');assert.equal(economy.trains.length,1,'payment cannot revive the destroyed train');assert.equal(treasury(economy),51);
   until(economy,()=>economy.trains[0].laps>=1);
   const snapshots=economy.trains;assert.equal(treasury(economy),51);assert.equal(economy.snapshot().stats.trainsLost,1);
-  assert.equal(a.logs+b.logs+snapshots.reduce((sum,train)=>sum+train.cargo.resources,0),800+economy.snapshot().stats.minted.resources,'purchases consume goods and each successful pickup adds its explicit trade bonus');
+  assert.equal(a.logs+b.logs+snapshots.reduce((sum,train)=>sum+train.cargo.resources,0),1000-2*loopTrainCost(2)+economy.snapshot().stats.minted.resources,'purchases consume goods and each successful pickup adds its explicit trade bonus');
   assert.equal(economy.drainEvents().some(event=>event.type==='train-destroyed'),false);
 });
 

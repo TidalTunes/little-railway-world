@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {worldSurface} from './world-model.js';
 import {createMilitarySimulation,MILITARY_RULES} from './military-simulation.js';
+import {createRailCollisionWorld} from './rail-collision.js';
 import {createMilitaryWorldArt} from './military-world-art.js';
 import {createMilitaryHud} from './military-hud.js';
 import {createMilitaryPortraits} from './military-portraits.js';
@@ -41,7 +42,8 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
     });return cities;
   }
   const getPlacements=()=>settlement.getMilitaryCollisionPlacements();
-  const simulation=createMilitarySimulation(world,{getCities,getPlacements,getAccount:id=>accounts.get(id),botOwners:session.bots.map(entry=>entry.game.ownerId),
+  const railCollisions=createRailCollisionWorld(world,{getLines:()=>settlement.railwayLines??world.lines??[],getTrains:()=>settlement.getCollisionTrains?.()??[]});
+  const simulation=createMilitarySimulation(world,{getCities,getPlacements,railCollisions,getAccount:id=>accounts.get(id),botOwners:session.bots.map(entry=>entry.game.ownerId),
     getBotStrategy:id=>settlement.economicBots?.strategy?.(id),
     onBotRecruit:(id,kind)=>settlement.economicBots?.recordRecruitment?.(id,kind)});
   const art=createMilitaryWorldArt(parent,mapParent,world,{capacity:MILITARY_RULES.maxUnits});
@@ -104,7 +106,7 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
     if(!aimCamera)return null;
     aimNdc.set(cursor?.x??0,cursor?.y??0);raycaster.setFromCamera(aimNdc,aimCamera);parent.updateWorldMatrix(true,false);
     raycaster.ray.applyMatrix4(inverse.copy(parent.matrixWorld).invert());
-    const aim=pickAim({ray:raycaster.ray,unit,units:simulation.units,placements:getPlacements(),range:MILITARY_RULES[unit.kind].range,groundBeyondRange:unit.kind==='artillery',terrainOnly:unit.kind==='artillery'});
+    const aim=pickAim({ray:raycaster.ray,unit,units:simulation.units,placements:getPlacements(),railCollisions,range:MILITARY_RULES[unit.kind].range,groundBeyondRange:unit.kind==='artillery',terrainOnly:unit.kind==='artillery'});
     Object.assign(canvas.dataset,{aimHit:aim.hit,aimUnit:aim.unitId??'',aimX:aim.point.x.toFixed(3),aimY:aim.point.y.toFixed(3),aimZ:aim.point.z.toFixed(3)});
     return aim.point;
   }
@@ -195,6 +197,6 @@ export function createMilitaryController({canvas,world,parent,mapParent,settleme
         shieldedCount,feedback:simulation.elapsed<feedbackUntil?feedback:''});
       const stats=simulation.stats;Object.assign(canvas.dataset,{militaryUnits:String(simulation.units.length),militaryOwned:String(own.length),militarySelected:String(selectedIds.size),militaryShots:String(stats.shots),militaryKills:String(stats.kills)});
     },
-    dispose(){if(disposed)return;disposed=true;document.removeEventListener('keydown',keyDown,true);abilityInput.dispose();input.dispose();audio.dispose();hud.dispose();matchHud?.dispose();trajectory.dispose();art.dispose();simulation.dispose();selectedIds.clear();delete document.body.dataset.playerRole;delete document.body.dataset.controlKind;delete document.body.dataset.match;delete document.body.dataset.training;},
+    dispose(){if(disposed)return;disposed=true;document.removeEventListener('keydown',keyDown,true);abilityInput.dispose();input.dispose();audio.dispose();hud.dispose();matchHud?.dispose();trajectory.dispose();art.dispose();simulation.dispose();railCollisions.dispose();selectedIds.clear();delete document.body.dataset.playerRole;delete document.body.dataset.controlKind;delete document.body.dataset.match;delete document.body.dataset.training;},
   };
 }

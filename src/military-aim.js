@@ -13,7 +13,7 @@ export function createMilitaryAim(world){
   const localRay=new Ray(),frame=new Matrix4(),inverse=new Matrix4();
   let source=null,bodies=[],nearby=[],focus={x:Infinity,z:Infinity},lastRange=0;
   const chart=p=>{if(!world.surface)return{x:p.x,y:p.y,z:p.z};const c=surfaceCoordinates(world,p);return{x:c.x,y:c.elevation,z:c.z};};
-  return function pick({ray,unit,units=[],placements=[],range,groundBeyondRange=false,terrainOnly=false}){
+  return function pick({ray,unit,units=[],placements=[],railCollisions=null,range,groundBeyondRange=false,terrainOnly=false}){
     surfacePoint(world,unit.x,unit.y+.5,unit.z,center);
     relative.subVectors(center,ray.origin);const along=relative.dot(ray.direction),perpendicular=Math.max(0,relative.lengthSq()-along*along);
     let nearest=Math.max(.1,along+Math.sqrt(Math.max(0,range*range-perpendicular))),hit='range',unitId=null;
@@ -23,13 +23,14 @@ export function createMilitaryAim(world){
     // must not lift that point onto its roof; the ballistic trace still
     // handles any cover between the barrel and the designated ground.
     if(terrainOnly){ray.at(nearest,point);return{point:chart(point),hit,unitId};}
-    if(placements!==source){source=placements;bodies=placements.flatMap(p=>walkingPlacementShapes(world,p));focus.x=Infinity;}
+    if(placements!==source){source=placements;bodies=placements.flatMap(p=>walkingPlacementShapes(world,p)).filter(body=>!body.cameraOnly);focus.x=Infinity;}
     // Filter by the ray's bounded catchment, not by every decorative mesh.
     if(range!==lastRange||!Number.isFinite(focus.x)||surfaceDistance(world,unit,focus)>2){
       nearby=bodies.filter(body=>surfaceDistance(world,unit,body.item)<range+(body.item.radius??4)+3);
       focus={x:unit.x,z:unit.z};lastRange=range;
     }
-    const obstruction=walkingRayDistance(nearby,ray.origin,ray.direction,nearest);
+    let obstruction=walkingRayDistance(nearby,ray.origin,ray.direction,nearest,{includeSupports:true});
+    if(railCollisions){ray.at(nearest*.5,point);obstruction=walkingRayDistance(railCollisions.queryBodies(chart(point),nearest*.5+.5),ray.origin,ray.direction,obstruction,{includeSupports:true});}
     if(obstruction<nearest){nearest=Math.max(.02,obstruction);hit='obstacle';}
     for(const other of units){
       if(other===unit||other.id===unit.id||other.founder||other.hp<=0||surfaceDistance(world,unit,other)>range+(other.radius??1.4))continue;

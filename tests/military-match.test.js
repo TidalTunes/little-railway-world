@@ -229,7 +229,7 @@ test('capture pauses through contention and withdrawal; a new attacking team sta
 
 test('recruitment gates every kind before payment and uses an eligible city spawn ring',()=>{
   const f=fixture(),account=f.accounts.get('a'),city=f.cities.find(c=>c.ownerId==='a');
-  const requirements={soldier:[2,25,3],helicopter:[3,250,0],tank:[4,300,0],artillery:[5,400,0]};
+  const requirements={soldier:[2,15,2],helicopter:[3,125,0],tank:[4,150,0],artillery:[5,200,0]};
   for(const [kind,[level,resources,food]] of Object.entries(requirements)){
     assert.equal(MILITARY_RULES[kind].cityLevel,level);assert.deepEqual(MILITARY_RULES[kind].cost,{resources,food});
     city.level=level-1;const before=[account.logs,account.food],locked=f.sim.buy('a',kind);assert.equal(locked.code,'city-level-required');assert.equal(locked.requiredLevel,level);assert.deepEqual([account.logs,account.food],before);

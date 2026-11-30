@@ -19,11 +19,28 @@ export function cityResource(world,city,{neutral=false}={}){
  * bonus, then deliver their cargo at home; visuals never credit the economy. */
 export function createLoopEconomy(world,{session,railways,networkFactory=createDirectedRailNetwork,trafficFactory=createRailTraffic}={}){
   if(!session?.player||!railways?.snapshot)throw new TypeError('Economy requires a settlement session and railway authority');
-  const accounts=new Map(),cities=new Map(),trains=new Map(),production=new Map(),villageStocks=new Map(),events=[],fleet=[];
+  const accounts=new Map(),cities=new Map(),trains=new Map(),production=new Map(),villageStocks=new Map(),events=[],fleet=[],transitionRoutes=new WeakMap();
   const stats={productionEvents:0,produced:empty(),withdrawn:empty(),minted:empty(),pickups:empty(),delivered:empty(),deliveries:0,laps:0,goldReserved:0,goldPaid:0,goldRefunded:0,emptyVisits:0,trainsBought:0,trainsLost:0,trainSpent:0,construction:empty()};
   const openingTime=Number.isFinite(world.gameplay?.startSeconds)?Math.max(0,world.gameplay.startSeconds):0;
   let fleetDirty=false,time=openingTime,simulationTick=Math.floor(openingTime/STEP),revision=0,spatialKey=null,railRevision=null,network=null,nextTrain=1,nextEvent=1,nextTick=(Math.floor(openingTime/LOOP_ECONOMY.productionSeconds)+1)*LOOP_ECONOMY.productionSeconds;
-  const traffic=trafficFactory({sample:(train,distance,out)=>train.network.sample(train.loop,train.origin+distance,out),spacing:TRAIN_CAR_SPACING,deceleration:LOOP_ECONOMY.deceleration});
+  function sampleTrain(train,distance,out){
+    const previous=train.previousRoute;
+    if(previous&&distance<0)return previous.network.sample(previous.loop,previous.origin+previous.loop.length+distance,out);
+    return train.network.sample(train.loop,train.origin+distance,out);
+  }
+  function sampleTraffic(train,distance,out){
+    if(!train.trafficRoute)return sampleTrain(train,distance,out);
+    const along=((distance+train.trafficOrigin)%train.trafficRoute.length+train.trafficRoute.length)%train.trafficRoute.length;
+    return sampleTrain(train,along-train.trafficOrigin,out);
+  }
+  function transitionRoute(previous,train){
+    let next=transitionRoutes.get(previous.loop);if(!next){next=new WeakMap();transitionRoutes.set(previous.loop,next);}
+    let variants=next.get(train.loop);if(!variants){variants=new Map();next.set(train.loop,variants);}
+    const key=`${previous.origin}:${train.origin}:${train.trafficOrigin}`;
+    let route=variants.get(key);if(!route){route={length:train.trafficOrigin+train.loop.length};variants.set(key,route);}
+    return route;
+  }
+  const traffic=trafficFactory({sample:sampleTraffic,spacing:TRAIN_CAR_SPACING,deceleration:LOOP_ECONOMY.deceleration});
   const games=()=>[session.player,...(session.bots??[]).map(entry=>entry.game)];
   function emit(event){events.push({id:`loop-event:${nextEvent++}`,...event,time});if(events.length>256)events.shift();}
   const residents=value=>Number.isSafeInteger(value)&&value>0?value:0;
@@ -74,8 +91,8 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
     const current=railways.revision??0;
     if(network&&railRevision===current)return;
     const snapshot=railways.snapshot();network=networkFactory(snapshot);railRevision=snapshot.revision??current;revision++;
-    // Each train retains its captured circuit geometry when new junctions split
-    // source lines. Newly purchased trains use the current network snapshot.
+    // Travelling trains finish on captured geometry. The latest graph is
+    // adopted only when their engine has returned to its home platform.
   }
   function balance(ownerId){
     const account=accounts.get(ownerId);if(!account)return null;
@@ -198,7 +215,7 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
         return {...stop,resource:cities.get(stop.cityId)?.resource??'resources',...(point&&{x:point.x,y:Number.isFinite(point.y)?point.y:0,z:point.z})};
       }),
       segments:(loop.segments??loop.pieces??[]).map(piece=>({...piece})),
-      trainCount:[...trains.values()].filter(train=>train.loop.id===loop.id).length};
+      trainCount:[...trains.values()].filter(train=>train.loop.id===loop.id||train.purchasedLoopId===loop.id).length};
   }
   function citySnapshot(city){
     syncNetwork();const loops=city.level>=2?network.loops(city.id).map(loopInfo):[];
@@ -210,14 +227,15 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
     sync();syncNetwork();const city=cities.get(cityId);
     if(!city||city.neutral||city.ownerId!==ownerId)return {ok:false,code:'not-your-city',reason:'Choose your own city'};
     if(city.level<2)return {ok:false,code:'station-locked',reason:'Six houses unlock a station'};
-    const loop=network.loops(cityId).find(route=>route.id===loopId);
+    let loop=network.loops(cityId).find(route=>route.id===loopId);
     if(!loop||!Number.isFinite(loop.length)||loop.length<=0)return {ok:false,code:'no-complete-loop',reason:'Complete a one-way loop first'};
+    loop=network.optimizeRoute?.(cityId,loop.cityIds,{stationId:loop.stops?.find(stop=>stop.cityId===cityId)?.stationId})??loop;
     const info=loopInfo(loop);
     if(!info.cityIds.length||!info.cityIds.includes(cityId))return {ok:false,code:'no-complete-loop'};
     const consist=createCircuitConsist(loop,cityId);
     if(!consist)return {ok:false,code:'no-complete-loop',reason:'Complete a one-way loop first'};
     if(!consist.fits)return {ok:false,code:'circuit-too-short',reason:'This circuit is too short for all of its carriages',minimumLength:consist.minimumLength};
-    const train={id:`loop-train:${nextTrain}`,ownerId,homeCityId:cityId,loop,network,stops:consist.stops,
+    const train={id:`loop-train:${nextTrain}`,ownerId,homeCityId:cityId,loop,network,stops:consist.stops,regularStops:consist.stops,serviceCityIds:[...info.cityIds],purchasedLoopId:loopId,
       origin:consist.origin,departureCars:consist.departure,cars:consist.cars.map(car=>({...car,amount:0,reservedGold:0})),
       carCount:consist.cars.length,routeLength:loop.length,departureGold:info.departureGold,escrow:0,
       distance:0,previousDistance:0,nextStop:0,speed:0,desiredSpeed:0,maxAdvance:0,active:false,state:'queued',waitReason:'station-occupied',blocked:false,
@@ -274,6 +292,9 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
     return false;
   }
   function depart(train){
+    if((balance(train.ownerId)?.gold??0)<train.departureGold)return destroyUnfundedTrain(train);
+    train.stops=train.regularStops;
+    if(!replan(train))return false;
     if(!debit(train.ownerId,'gold',train.departureGold)){
       return destroyUnfundedTrain(train);
     }
@@ -282,6 +303,48 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
     train.distance=train.previousDistance=0;train.nextStop=0;train.speed=0;train.state='moving';train.waitReason=null;train.blocked=false;
     train.stopCityId=null;train.stopCarIndices=[];train.readyTick=Math.ceil(time/STEP-EPS);train.lastDeparture=time;
     emit({type:'departure',trainId:train.id,ownerId:train.ownerId,cityId:train.homeCityId,gold:train.departureGold});revision++;return true;
+  }
+  function replan(train){
+    if(train.network===network||!network.optimizeRoute)return true;
+    const next=network.optimizeRoute(train.homeCityId,train.serviceCityIds,{stationId:train.cars[0].stationId});
+    const consist=next&&createCircuitConsist(next,train.homeCityId,{carCityIds:train.cars.map(car=>car.cityId)});
+    const before=train.network.sample(train.loop,train.origin),after=consist&&network.sample(next,consist.origin);
+    const continuous=before&&after&&Math.hypot(before.x-after.x,(before.y??0)-(after.y??0),before.z-after.z)<1e-4&&
+      (before.tangent?.x??0)*(after.tangent?.x??0)+(before.tangent?.z??0)*(after.tangent?.z??0)>.9999;
+    const candidate=consist&&{...train,loop:next,network,origin:consist.origin,routeLength:next.length,previousRoute:null,trafficRoute:null,trafficOrigin:undefined};
+    if(!consist?.fits||!continuous||traffic.canFit?.(candidate)===false){
+      train.state='waiting-route';train.waitReason='route-unavailable';train.routeAttempt=network;train.speed=0;revision++;return false;
+    }
+    // Introducing a shorter route can merge occupied crossing zones. Wait at
+    // home briefly rather than creating two opposing incumbents; if this
+    // platform holds up the inbound queue, run the old circuit once and retry.
+    if(train.active&&traffic.canReroute?.({...candidate,distance:0,previousDistance:0},fleet)===false){
+      train.replanWaitingSince??=time;
+      if(time-train.replanWaitingSince>=4){train.replanWaitingSince=null;return true;}
+      train.state='dwell';train.waitReason='traffic';train.blocked=true;train.dwellUntil=time+.5;train.speed=0;revision++;return false;
+    }
+    train.replanWaitingSince=null;
+    const previous={network:train.network,loop:train.loop,origin:train.origin};
+    train.network=network;train.loop=next;train.origin=consist.origin;train.routeLength=next.length;
+    train.cars=consist.cars.map((car,index)=>({...train.cars[index],...car}));train.stops=train.regularStops=consist.stops;train.departureCars=consist.departure;
+    train.distance=train.previousDistance=0;train.lastTripSeconds=0;train.routeAttempt=null;
+    if(train.active){
+      // The locomotive is at home, but its rear cars still occupy the old
+      // incoming track. Give traffic an immutable prefix plus new-circuit
+      // profile, then retire it once the last physical carriage has cleared.
+      train.previousRoute=previous;train.trafficOrigin=train.carCount*TRAIN_CAR_SPACING+2;
+      train.trafficRoute=transitionRoute(previous,train);
+      // A stop immediately behind home can wrap into the next departure.
+      // Only serve it now if the old tail actually passes that platform;
+      // otherwise its fare is refunded at home and normal service resumes
+      // on the following lap, once every car is on the new geometry.
+      train.stops=consist.stops.map(stop=>({...stop,carIndices:stop.carIndices.filter(index=>{
+        const car=train.cars[index],along=stop.distance-car.offset;if(along>=0)return true;
+        const actual=sampleTrain(train,along),station=network.sample(next,car.stationDistance);
+        return Math.hypot(actual.x-station.x,(actual.y??0)-(station.y??0),actual.z-station.z)<1e-4;
+      })})).filter(stop=>stop.carIndices.length);
+    }
+    revision++;return true;
   }
   function admit(train){
     if((balance(train.ownerId)?.gold??0)<train.departureGold)return destroyUnfundedTrain(train);
@@ -322,7 +385,12 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
   function tickMovement(){
     for(const train of fleet){
       train.previousDistance=train.distance;train.maxAdvance=0;train.desiredSpeed=0;
+      if(train.previousRoute&&train.previousDistance>train.trafficOrigin){train.previousRoute=null;train.trafficRoute=null;train.trafficOrigin=undefined;}
       if(!train.active){admit(train);continue;}
+      if(train.state==='waiting-route'){
+        if(train.routeAttempt!==network)depart(train);
+        continue;
+      }
       if(train.state==='waiting-storage'){
         if(deliver(train)){train.state='dwell';train.waitReason=null;train.dwellStarted=time;train.dwellUntil=time+LOOP_ECONOMY.dwell;}
         continue;
@@ -367,13 +435,13 @@ export function createLoopEconomy(world,{session,railways,networkFactory=createD
   function trainSnapshot(train){
     const alpha=Math.max(0,Math.min(1,(time-simulationTick*STEP)/STEP));
     const along=train.state==='moving'?train.previousDistance+(train.distance-train.previousDistance)*alpha:train.distance;
-    const carPoses=train.cars.map(car=>train.network.sample(train.loop,train.origin+along-car.offset)),pose=carPoses[0];
+    const carPoses=train.cars.map(car=>sampleTrain(train,along-car.offset)),pose=carPoses[0];
     const resource=GOODS.find(good=>train.cargo[good]>0)??null,nextStop=train.stops[train.nextStop];
     const nextStopCityId=nextStop?train.cars[nextStop.carIndices[0]].cityId:train.homeCityId;
     const dwellRemaining=train.state==='dwell'?Math.max(0,train.dwellUntil-time):0;
-    const arrivalRemaining=['queued','waiting-storage'].includes(train.state)?null:
+    const arrivalRemaining=['queued','waiting-storage','waiting-route'].includes(train.state)?null:
       dwellRemaining+travelSeconds(Math.max(0,(nextStop?.distance??train.loop.length)-train.distance),train.speed);
-    return {id:train.id,ownerId:train.ownerId,homeCityId:train.homeCityId,loopId:train.loop.id,state:train.state,waitReason:train.waitReason,blocked:train.blocked,speed:train.speed,
+    return {id:train.id,ownerId:train.ownerId,homeCityId:train.homeCityId,loopId:train.loop.id,purchasedLoopId:train.purchasedLoopId,serviceCityIds:[...train.serviceCityIds],state:train.state,waitReason:train.waitReason,blocked:train.blocked,speed:train.speed,
       nextStopCityId,arrivalRemaining,stopCityId:train.stopCityId,stopCarIndices:[...train.stopCarIndices],dwellRemaining,dwellDuration:LOOP_ECONOMY.dwell,
       dwellProgress:train.state==='dwell'?1-dwellRemaining/LOOP_ECONOMY.dwell:0,departureGold:train.departureGold,escrowGold:train.escrow,
       cars:train.cars.map(car=>({...car,resource:car.resource??cities.get(car.cityId)?.resource??'resources'})),carCount:train.cars.length,spacing:TRAIN_CAR_SPACING,

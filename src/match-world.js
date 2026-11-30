@@ -9,8 +9,8 @@ import {createFarmEstate} from './farmland.js';
 import {settlementMilestone} from './settlement-progression.js';
 import {LOOP_ECONOMY_RULES} from './loop-economy-rules.js';
 
-export const MATCH_RULES=Object.freeze({teams:4,playersPerTeam:4,homeSpacing:38,sceneryRadius:36});
-export const EARTH_MATCH_RULES=Object.freeze({...MATCH_RULES,teams:12,playersPerTeam:12});
+export const MATCH_RULES=Object.freeze({teams:4,playersPerTeam:4,geographyScale:2,homeSpacing:76,sceneryRadius:36,railwayMaxDistance:280});
+export const EARTH_MATCH_RULES=Object.freeze({...MATCH_RULES,teams:12,playersPerTeam:12,geographyScale:1,homeSpacing:38,railwayMaxDistance:140});
 const ISLAND_REGIONS=[['teal','Verdant',-107,-40,185],['coral','Ember',100,-85,28],
   ['gold','Ochre',-108,82,83],['blue','Cobalt',95,95,255]];
 const EARTH_REGIONS=[['teal','Verdant',14,51,185],['coral','Ember',-104,54,28],['gold','Ochre',-96,33,83],['blue','Cobalt',-62,-8,255],
@@ -20,22 +20,22 @@ const inRing=(ring,x,z)=>{let inside=false;for(let i=0,j=ring.length-1;i<ring.le
 const polygons=(rings)=>rings.map(polygon=>({polygon,minX:Math.min(...polygon[0].map(p=>p[0])),maxX:Math.max(...polygon[0].map(p=>p[0])),minZ:Math.min(...polygon[0].map(p=>p[1])),maxZ:Math.max(...polygon[0].map(p=>p[1]))}));
 const contains=(regions,x,z)=>regions.some(({polygon,minX,maxX,minZ,maxZ})=>x>=minX&&x<=maxX&&z>=minZ&&z<=maxZ&&inRing(polygon[0],x,z)&&!polygon.slice(1).some(r=>inRing(r,x,z)));
 
-/** The default is a shared island for quick four-team experiments. The full
+/** The default is a broad shared island for four-team experiments. The full
  * twelve-team Earth match remains available explicitly with map: 'earth'. */
 export function createMatchWorld({map='island',seed=map==='earth'?'earth-match-v1':'island-match-v1'}={}){
-  const earth=map==='earth',rules=earth?EARTH_MATCH_RULES:MATCH_RULES,regions=earth?EARTH_REGIONS:ISLAND_REGIONS;
-  const world=earth?createEarthWorld({seed,trainCount:0}):createFrontierIsland({seed}),land=polygons(world.biomes.geography.landInterior),lakes=polygons(world.biomes.geography.lakes??[]),ice=polygons(world.biomes.geography.ice??[]);
+  const earth=map==='earth',rules=earth?EARTH_MATCH_RULES:MATCH_RULES,regions=earth?EARTH_REGIONS:ISLAND_REGIONS,scale=rules.geographyScale;
+  const world=earth?createEarthWorld({seed,trainCount:0}):createFrontierIsland({seed,scale}),land=polygons(world.biomes.geography.landInterior),lakes=polygons(world.biomes.geography.lakes??[]),ice=polygons(world.biomes.geography.ice??[]);
   const query={...world,rivers:world.rivers.map(r=>({...r,points:r.points.map(([x,z])=>({x,z}))}))};
   const dry=p=>contains(land,p.x,p.z)&&!contains(lakes,p.x,p.z)&&!contains(ice,p.x,p.z)
-    &&riverBankDistance(query,p.x,p.z)>4&&world.mountains.every(m=>mountainFootprintDistance(m,p.x,p.z)>8);
+    &&riverBankDistance(query,p.x,p.z)>4*scale&&world.mountains.every(m=>mountainFootprintDistance(m,p.x,p.z)>8*scale);
   const biome=p=>world.biomes.sites.reduce((best,site)=>Math.hypot(site.x-p.x,site.z-p.z)<Math.hypot(best.x-p.x,best.z-p.z)?site:best).type;
-  const safe=p=>dry(p)&&Array.from({length:8},(_,i)=>surfaceOffset(world,p.x,p.z,Math.sin(i*Math.PI/4)*9,Math.cos(i*Math.PI/4)*9)).every(dry);
+  const safe=p=>dry(p)&&Array.from({length:8},(_,i)=>surfaceOffset(world,p.x,p.z,Math.sin(i*Math.PI/4)*9*scale,Math.cos(i*Math.PI/4)*9*scale)).every(dry);
   const teams=[],players=[],roster=[],trees=[];
   for(const [teamIndex,[id,name,x,z,h]]of regions.entries()){
-    const center=earth?projectEarth(x,z):{x,z},random=cityRandom(seed,`match:${id}`),phase=random()*Math.PI*2,color={l:.66,c:.13,h};
+    const center=earth?projectEarth(x,z):{x:x*scale,z:z*scale},random=cityRandom(seed,`match:${id}`),phase=random()*Math.PI*2,color={l:.66,c:.13,h};
     const homes=[];
     for(let attempt=0;attempt<1800&&homes.length<rules.playersPerTeam;attempt++){
-      const angle=phase+attempt*2.399963229728653,radius=attempt?16*Math.sqrt(earth?attempt:1+(attempt-1)%27):0;
+      const angle=phase+attempt*2.399963229728653,radius=attempt?16*scale*Math.sqrt(earth?attempt:1+(attempt-1)%27):0;
       const p=surfaceOffset(world,center.x,center.z,Math.sin(angle)*radius,Math.cos(angle)*radius);
       if(!safe(p)||homes.some(home=>surfaceDistance(world,p,home)<rules.homeSpacing)||roster.some(player=>surfaceDistance(world,p,player.starterHouse)<rules.homeSpacing))continue;
       homes.push(p);
@@ -64,8 +64,10 @@ export function createMatchWorld({map='island',seed=map==='earth'?'earth-match-v
   for(const [index,team]of teams.entries()){
     let center;
     for(let attempt=0;attempt<1600;attempt++){
-      const angle=attempt*2.399963229728653,radius=earth?60+Math.sqrt(attempt)*9:Math.sqrt(attempt%160)*11,p=surfaceOffset(world,team.center.x,team.center.z,Math.sin(angle)*radius,Math.cos(angle)*radius);
-      if(!safe(p)||roster.some(player=>surfaceDistance(world,p,player.starterHouse)<(earth?55:36))||farmVillages.cities.some(c=>surfaceDistance(world,p,c)<60))continue;
+      const angle=attempt*2.399963229728653,radius=earth?60+Math.sqrt(attempt)*9:Math.sqrt(attempt%160)*11*scale,p=surfaceOffset(world,team.center.x,team.center.z,Math.sin(angle)*radius,Math.cos(angle)*radius);
+      if(!safe(p)||roster.some(player=>surfaceDistance(world,p,player.starterHouse)<(earth?55:36*scale))||farmVillages.cities.some(c=>surfaceDistance(world,p,c)<60*scale))continue;
+      if(!earth&&!roster.some(player=>player.teamId===team.id&&surfaceDistance(world,p,player.starterHouse)<rules.railwayMaxDistance-12))continue;
+      // The settlement and its fields keep their original physical footprint.
       if(!Array.from({length:12},(_,i)=>surfaceOffset(world,p.x,p.z,Math.sin(i*Math.PI/6)*25,Math.cos(i*Math.PI/6)*25)).every(dry))continue;
       center=p;break;
     }
@@ -95,6 +97,7 @@ export function createMatchWorld({map='island',seed=map==='earth'?'earth-match-v
   return {...world,name,players,cities:[],connections:[],traffic:{trainCount:0,circuits:[]},camera:{...world.camera,startInDetail:true},
     gameplay:{version:3,economy:'loops',ownerId:local.id,starterHouse:local.starterHouse,spawn:local.spawn,guaranteedTrees:trees,reservations,farmVillages,farmVillageCount:0,playerBots:bots,playerBotCount:bots.length,
       military:{enabled:true,startResources:LOOP_ECONOMY_RULES.startResources,startFood:LOOP_ECONOMY_RULES.startFood,startGold:LOOP_ECONOMY_RULES.startGold},startSeconds:0,
+      ...(!earth?{railwayMaxDistance:rules.railwayMaxDistance}:{}),
       match:{version:1,localPlayerId:local.id,teams,players:roster}},
     geography:{...world.geography,name,kind:earth?'earth-match':'island-match'}};
 }

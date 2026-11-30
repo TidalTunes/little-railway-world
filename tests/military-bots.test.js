@@ -14,9 +14,9 @@ function advance(sim,seconds){for(let t=0;t<seconds-1e-8;t+=.05)sim.update(.05);
 function army(sim,owner){return sim.units.filter(u=>!u.founder&&u.ownerId===owner);}
 
 test('military respects the live railway and housing budget, then recruits when trade frees funds',()=>{
-  let reserve={resourceReserve:475,foodReserve:37};
+  let reserve={resourceReserve:485,foodReserve:38};
   const f=fixture({strategy:()=>reserve});advance(f.sim,12);
-  assert.equal(army(f.sim,'a').length,1);assert.equal(f.accounts.get('a').logs,475);assert.equal(f.accounts.get('a').food,37);
+  assert.equal(army(f.sim,'a').length,1);assert.equal(f.accounts.get('a').logs,485);assert.equal(f.accounts.get('a').food,38);
   reserve={resourceReserve:250,foodReserve:20};advance(f.sim,14);
   assert.ok(army(f.sim,'a').length>=5);assert.ok(f.accounts.get('a').logs>=250);assert.ok(f.accounts.get('a').food>=20);
   assert.ok(army(f.sim,'a').every(u=>u.maxHp===MILITARY_RULES[u.kind].health&&!u.humanControlled),'bots have ordinary unit stats');f.sim.dispose();
@@ -30,7 +30,7 @@ test('mature bot cities recruit an infantry screen and all unlocked vehicle role
 });
 
 test('food-starved bots field unlocked vehicles without consuming protected Food or housing Resources',()=>{
-  const f=fixture({level:5,resources:990,food:0,strategy:()=>({resourceReserve:40,foodReserve:2})});advance(f.sim,7);
+  const f=fixture({level:5,resources:515,food:0,strategy:()=>({resourceReserve:40,foodReserve:2})});advance(f.sim,7);
   assert.deepEqual(new Set(army(f.sim,'a').map(u=>u.kind)),new Set(['helicopter','tank','artillery']));
   assert.deepEqual([f.accounts.get('a').logs,f.accounts.get('a').food],[40,0]);f.sim.dispose();
 });
@@ -47,7 +47,7 @@ test('an allied city under attack gets immediate shared defense and only a small
   const f=fixture({owners:['a','b'],resources:150,food:10,strategy:()=>({resourceReserve:1000,foodReserve:50})});
   const enemy=f.sim.buy('enemy','soldier').unit;Object.assign(enemy,{x:-95,z:30,hp:1000,maxHp:1000,nextShotAt:999});advance(f.sim,7);
   assert.ok(f.sim.botStates.every(s=>s.state==='defending'&&s.targetCityId==='city-b'));
-  for(const owner of ['a','b']){assert.equal(army(f.sim,owner).length,2);assert.equal(f.accounts.get(owner).logs,100);assert.equal(f.accounts.get(owner).food,4);}
+  for(const owner of ['a','b']){assert.equal(army(f.sim,owner).length,2);assert.equal(f.accounts.get(owner).logs,120);assert.equal(f.accounts.get(owner).food,6);}
   assert.ok(f.sim.stats.shots>0);f.sim.dispose();
 });
 
@@ -60,24 +60,24 @@ test('attack-move halts to aim and fire rather than marching infantry through ho
 });
 
 test('lost waves are replaced from the same wallet when more production arrives',()=>{
-  const f=fixture({resources:150,food:12,strategy:()=>({resourceReserve:50,foodReserve:3})});advance(f.sim,10);
+  const f=fixture({resources:150,food:9,strategy:()=>({resourceReserve:50,foodReserve:3})});advance(f.sim,10);
   assert.equal(army(f.sim,'a').length,3);for(const u of army(f.sim,'a'))u.hp=0;
   advance(f.sim,4);assert.equal(army(f.sim,'a').length,0);
-  f.accounts.get('a').logs+=100;f.accounts.get('a').food+=9;advance(f.sim,8);
-  assert.equal(army(f.sim,'a').length,3);assert.equal(f.sim.botStates[0].recruits,6);assert.equal(f.accounts.get('a').logs,100);assert.equal(f.accounts.get('a').food,3);f.sim.dispose();
+  f.accounts.get('a').logs+=100;f.accounts.get('a').food+=6;advance(f.sim,8);
+  assert.equal(army(f.sim,'a').length,3);assert.equal(f.sim.botStates[0].recruits,6);assert.equal(f.accounts.get('a').logs,160);assert.equal(f.accounts.get('a').food,3);f.sim.dispose();
 });
 
 test('a recruitment window can spend food earmarked for a squad instead of reserving another house',()=>{
-  const f=fixture({resources:100,food:4,strategy:()=>({resourceReserve:40,foodReserve:0})});advance(f.sim,3);
-  assert.equal(army(f.sim,'a').length,1);assert.equal(f.accounts.get('a').food,1);assert.equal(f.accounts.get('a').logs,75);f.sim.dispose();
+  const f=fixture({resources:100,food:3,strategy:()=>({resourceReserve:40,foodReserve:0})});advance(f.sim,3);
+  assert.equal(army(f.sim,'a').length,1);assert.equal(f.accounts.get('a').food,1);assert.equal(f.accounts.get('a').logs,85);f.sim.dispose();
 });
 
 test('frontline casualties do not reset the plan to save for an unlocked vehicle',()=>{
   const f=fixture({resources:200,food:30,strategy:()=>({resourceReserve:40,foodReserve:0})});advance(f.sim,7);
   assert.ok(army(f.sim,'a').length>=3);for(const u of army(f.sim,'a'))u.hp=0;
   f.cities.find(c=>c.ownerId==='a').level=3;
-  f.accounts.get('a').logs=275;advance(f.sim,4);assert.equal(army(f.sim,'a').length,0,'saves the final resources for aircraft instead of restarting infantry');
-  f.accounts.get('a').logs+=25;advance(f.sim,3);
+  f.accounts.get('a').logs=150;advance(f.sim,4);assert.equal(army(f.sim,'a').length,0,'saves the final resources for aircraft instead of restarting infantry');
+  f.accounts.get('a').logs+=15;advance(f.sim,3);
   assert.ok(army(f.sim,'a').some(u=>u.kind==='helicopter'));f.sim.dispose();
 });
 
@@ -90,10 +90,10 @@ test('attack-move advances around solid cover instead of firing forever into a h
 
 
 test('economic muster receives one callback per successful bot purchase, never attempts or manual buys',()=>{
-  const purchases=[],f=fixture({resources:100,food:4,strategy:()=>({resourceReserve:40,foodReserve:0}),onRecruit:(owner,kind)=>purchases.push({owner,kind})});
+  const purchases=[],f=fixture({resources:100,food:3,strategy:()=>({resourceReserve:40,foodReserve:0}),onRecruit:(owner,kind)=>purchases.push({owner,kind})});
   assert.equal(f.sim.buy('enemy','soldier').ok,true);advance(f.sim,10);
   assert.deepEqual(purchases,[{owner:'a',kind:'soldier'}]);
-  f.accounts.get('a').food+=3;advance(f.sim,3);
+  f.accounts.get('a').food+=2;advance(f.sim,3);
   assert.deepEqual(purchases,[{owner:'a',kind:'soldier'},{owner:'a',kind:'soldier'}]);f.sim.dispose();
 });
 
@@ -114,11 +114,11 @@ test('a threatened veteran bot replaces a lost infantry screen before saving for
   const enemy=f.sim.buy('enemy','soldier').unit;Object.assign(enemy,{x:-110,z:-15,hp:1000,maxHp:1000,nextShotAt:999});
   f.accounts.get('a').logs=115;f.accounts.get('a').food=8;reserve={resourceReserve:500,foodReserve:15};advance(f.sim,5);
   assert.equal(army(f.sim,'a').length,2);assert.ok(army(f.sim,'a').every(u=>u.kind==='soldier'));
-  assert.equal(f.accounts.get('a').logs,65);assert.equal(f.accounts.get('a').food,2);f.sim.dispose();
+  assert.equal(f.accounts.get('a').logs,85);assert.equal(f.accounts.get('a').food,4);f.sim.dispose();
 });
 
 test('emergency defense preserves food already earmarked for a muster purchase',()=>{
-  const f=fixture({resources:100,food:3,strategy:()=>({resourceReserve:40,foodReserve:0})});
+  const f=fixture({resources:100,food:2,strategy:()=>({resourceReserve:40,foodReserve:0})});
   const enemy=f.sim.buy('enemy','soldier').unit;Object.assign(enemy,{x:-110,z:-15,hp:1000,maxHp:1000,nextShotAt:999});advance(f.sim,3);
   assert.equal(army(f.sim,'a').length,1);assert.equal(f.accounts.get('a').food,0);f.sim.dispose();
 });

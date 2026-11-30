@@ -21,7 +21,7 @@ test('all unit purchases debit exact costs and spawn in a clear annulus without 
     const result=f.simulation.buy('teal',kind);assert.equal(result.ok,true);const u=result.unit,d=Math.hypot(u.x-zone.x,u.z-zone.z);
     assert.ok(d>zone.innerRadius+u.radius);assert.ok(d<zone.outerRadius-u.radius);assert.equal(u.y,kind==='helicopter'?5:0);assert.equal(u.hp,MILITARY_RULES[kind].health);
   }
-  assert.equal(f.accounts.get('teal').logs,1525);assert.equal(f.accounts.get('teal').food,97);assert.equal(f.simulation.membershipRevision,4);
+  assert.equal(f.accounts.get('teal').logs,2010);assert.equal(f.accounts.get('teal').food,98);assert.equal(f.simulation.membershipRevision,4);
   for(const a of f.simulation.units)for(const b of f.simulation.units)if(a!==b&&(a.kind==='helicopter')===(b.kind==='helicopter'))assert.ok(Math.hypot(a.x-b.x,a.z-b.z)>a.radius+b.radius);
 });
 
@@ -33,9 +33,9 @@ test('invalid purchases, blocked spawn, or a rejected second debit do not spend 
 });
 
 test('vehicles spend only Resources and can be recruited with no Food or Gold',()=>{
-  const f=fixture({resources:950,food:0}),account=f.accounts.get('teal');account.gold=0;
+  const f=fixture({resources:475,food:0}),account=f.accounts.get('teal');account.gold=0;
   account.spendFood=()=>{assert.fail('a resource-only purchase must not debit Food');};
-  for(const [kind,resources]of [['helicopter',250],['tank',300],['artillery',400]]){
+  for(const [kind,resources]of [['helicopter',125],['tank',150],['artillery',200]]){
     const result=f.simulation.buy('teal',kind);assert.equal(result.ok,true);assert.deepEqual(result.cost,{resources,food:0});
   }
   assert.deepEqual([account.logs,account.food,account.gold],[0,0,0]);f.simulation.dispose();

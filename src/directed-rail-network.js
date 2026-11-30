@@ -15,7 +15,7 @@ class RouteHeap{
 /** Directed physical pieces, not city-label shortcuts. A crossing is not a
  * junction, a near miss is not a join, and a station never reverses a train. */
 export function createDirectedRailNetwork(snapshot={}){
-  const revision=snapshot.revision??0,records=new Map(),nodes=[],arcs=[],joins=[],cityStations=new Map(),cache=new Map(),contextsByCity=new Map(),throughCache=new Map();
+  const revision=snapshot.revision??0,records=new Map(),nodes=[],arcs=[],joins=[],cityStations=new Map(),cache=new Map(),contextsByCity=new Map(),throughCache=new Map(),optimized=new Map(),continuations=new Map();
   const stations=new Map((snapshot.stations??[]).map(station=>[station.id,station]));
   for(const line of snapshot.lines??[])if(!line.previewOnly&&line.alignment?.length>EPS){
     records.set(line.id,{line,length:line.alignment.length,cuts:[0,line.alignment.length],nodes:[]});
@@ -102,7 +102,7 @@ export function createDirectedRailNetwork(snapshot={}){
     for(const origin of cityStations.get(cityId)??[])for(const firstId of nodes[origin.node].outgoing){
       const first=arcs[firstId],closing=arcs.filter(arc=>arc.to===origin.node&&arc.ex*first.sx+arc.ez*first.sz>=DOT).map(arc=>[arc.id,0]);
       if(!closing.length)continue;
-      const outward=search([[firstId,first.length]]),homeward=search(closing,true),context={firstId,outward,homeward};searches.push(context);
+      const outward=search([[firstId,first.length]]),homeward=search(closing,true),context={firstId,outward,homeward,stationId:origin.station.id};searches.push(context);
       for(const [destination,ends]of arrivals){
         let best=-1,cost=Infinity;
         for(const id of ends){const value=outward.distance[id]+homeward.distance[id];if(value+EPS<cost){best=id;cost=value;}}
@@ -158,6 +158,93 @@ export function createDirectedRailNetwork(snapshot={}){
     if(throughCache.size>=256)throughCache.delete(throughCache.keys().next().value);
     throughCache.set(key,route);return route;
   }
+  function continuation(id){
+    if(continuations.has(id))return continuations.get(id);
+    const result=search([[id,0]]);
+    if(continuations.size>=128)continuations.delete(continuations.keys().next().value);
+    continuations.set(id,result);return result;
+  }
+  /** A service is a fixed set of stations, independent of the rails used to
+   * reach them. Exact subset routing chooses the visit order through twelve
+   * destinations; larger services use a bounded nearest-neighbour search.
+   * Mandatory dwell time is constant for this set, so minimum distance also
+   * minimizes travel time at the railway's common speed. */
+  function optimizeRoute(cityId,cityIds,{stationId=null}={}){
+    const destinations=[...new Set(cityIds??[])].filter(id=>id!==cityId).sort();
+    if(!destinations.length)return null;
+    const key=JSON.stringify([cityId,stationId,destinations]);
+    if(optimized.has(key))return optimized.get(key);
+    const listed=loops(cityId),targets=[];
+    for(let bit=0;bit<destinations.length;bit++){
+      const ends=arrivals.get(destinations[bit]);if(!ends?.length){optimized.set(key,null);return null;}
+      for(const arcId of ends)targets.push({arcId,bit});
+    }
+    let best=null,bestLength=Infinity;
+    for(const context of contextsByCity.get(cityId)??[]){
+      if(stationId&&context.stationId!==stationId)continue;
+      const {outward,homeward}=context;
+      const states=targets.filter(target=>Number.isFinite(outward.distance[target.arcId]+homeward.distance[target.arcId]));
+      if(new Set(states.map(target=>target.bit)).size!==destinations.length)continue;
+      const paths=states.map(target=>continuation(target.arcId));let order=null,length=Infinity;
+      if(destinations.length<=12&&states.length<=64){
+        const width=states.length,count=1<<destinations.length,full=count-1,values=new Float64Array(count*width).fill(Infinity),parents=new Int32Array(count*width).fill(-1);
+        for(let i=0;i<width;i++)values[(1<<states[i].bit)*width+i]=outward.distance[states[i].arcId];
+        for(let mask=1;mask<count;mask++)for(let i=0;i<width;i++){
+          const index=mask*width+i,cost=values[index];if(!Number.isFinite(cost))continue;
+          for(let j=0;j<width;j++){
+            const bit=1<<states[j].bit;if(mask&bit)continue;
+            const next=(mask|bit)*width+j,value=cost+paths[i].distance[states[j].arcId];
+            if(value+EPS<values[next]){values[next]=value;parents[next]=index;}
+          }
+        }
+        let last=-1;
+        for(let i=0;i<width;i++){const value=values[full*width+i]+homeward.distance[states[i].arcId];if(value+EPS<length){length=value;last=full*width+i;}}
+        if(last>=0){order=[];for(let index=last;index>=0;index=parents[index])order.push(index%width);order.reverse();}
+      }else{
+        // Every destination is retained. Avoid exponential state growth for
+        // large authored services, then improve the order with bounded swaps.
+        order=[];const remaining=new Set(destinations.map((_,i)=>i));let at=-1,cost=0;
+        while(remaining.size){
+          let choice=-1,value=Infinity;
+          for(let i=0;i<states.length;i++)if(remaining.has(states[i].bit)){
+            const travel=at<0?outward.distance[states[i].arcId]:paths[at].distance[states[i].arcId];
+            if(travel+EPS<value){choice=i;value=travel;}
+          }
+          if(choice<0){order=null;break;}
+          order.push(choice);remaining.delete(states[choice].bit);cost+=value;at=choice;
+        }
+        if(order){
+          length=cost+homeward.distance[states[at].arcId];
+          const orderCost=sequence=>outward.distance[states[sequence[0]].arcId]+sequence.slice(1).reduce((sum,id,i)=>sum+paths[sequence[i]].distance[states[id].arcId],0)+homeward.distance[states[sequence.at(-1)].arcId];
+          let attempts=0;
+          for(let i=0;i<order.length-1&&attempts<256;i++)for(let j=i+1;j<order.length&&attempts<256;j++,attempts++){
+            const trial=[...order];[trial[i],trial[j]]=[trial[j],trial[i]];
+            const value=orderCost(trial);if(value+EPS<length){order=trial;length=value;}
+          }
+        }
+      }
+      if(!order||!Number.isFinite(length)||length>=bestLength-EPS)continue;
+      const complete=prefix(outward,states[order[0]].arcId);
+      for(let i=1;i<order.length;i++)complete.push(...prefix(paths[order[i-1]],states[order[i]].arcId).slice(1));
+      complete.push(...suffix(homeward,states[order.at(-1)].arcId));
+      const route=makeLoop(cityId,complete),wanted=new Set([cityId,...destinations]);
+      route.stops=route.stops.filter(stop=>wanted.has(stop.cityId));route.cityIds=route.stops.map(stop=>stop.cityId);route.stationIds=route.stops.map(stop=>stop.stationId);
+      if(route.cityIds.length!==wanted.size)continue;
+      best=route;bestLength=route.length;
+    }
+    if(best){
+      // Identical geometry can serve different station sets. Keep distinct
+      // service identities while sharing the immutable railway pieces.
+      const same=listed.find(route=>route.id===best.id&&route.cityIds.length===best.cityIds.length&&route.cityIds.every(id=>best.cityIds.includes(id)));
+      if(same)best=same;
+      else{
+        best={...best,id:`${best.id}:service:${destinations.map(id=>encodeURIComponent(id)).join(',')}`};
+        if(!listed.some(route=>route.id===best.id))listed.push(best);
+      }
+    }
+    if(optimized.size>=256)optimized.delete(optimized.keys().next().value);
+    optimized.set(key,best);return best;
+  }
   function routeThrough(cityId,anchor){
     if(!anchor?.lineId||!Number.isFinite(anchor.distance))return null;
     const candidates=arcs.filter(arc=>arc.lineId===anchor.lineId&&anchor.distance>=arc.start-EPS&&anchor.distance<=arc.end+EPS);
@@ -186,5 +273,5 @@ export function createDirectedRailNetwork(snapshot={}){
     const along=piece.start+clamp(s-piece.offset,0,piece.length);sampleAlignmentInto(record.line.alignment,along,out);
     out.distance=s;out.lineDistance=along;out.lineId=piece.lineId;out.angle=Math.atan2(out.tangent.x,out.tangent.z);out.heading=Math.atan2(out.tangent.z,out.tangent.x);return out;
   }
-  return {revision,loops,sample,routeThrough,reachableCities:cityId=>[...new Set(loops(cityId).flatMap(loop=>loop.cityIds))]};
+  return {revision,loops,sample,routeThrough,optimizeRoute,reachableCities:cityId=>[...new Set(loops(cityId).flatMap(loop=>loop.cityIds))]};
 }

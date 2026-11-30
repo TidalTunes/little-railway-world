@@ -73,6 +73,17 @@ export function walkingTrainShapes(world,trains,focus,range=12){
   return shapes;
 }
 
+/** The track is a low, continuous deck, not dozens of snagging sleepers.
+ * This same simple volume catches bullets and supports ground movement. */
+export function walkingRailShapes(world,segments){
+  return segments.map(({a,b})=>{
+    const displacement=surfaceDisplacement(world,a,b,{}),length=Math.hypot(displacement.x,displacement.z);
+    const low=Math.min(a.y??.42,b.y??.42),high=Math.max(a.y??.42,b.y??.42);
+    return shape(world,{kind:'rail',x:(a.x+b.x)*.5,z:(a.z+b.z)*.5,y:low-.42,
+      rotation:Math.atan2(b.x-a.x,b.z-a.z)},{width:2.26,depth:length+.02,height:high-low+.42,support:true});
+  });
+}
+
 function localPoint(world,body,point){
   surfaceDisplacement(world,body.item,point,delta);
   local.x=delta.x*body.ca-delta.z*body.sa-body.x;local.z=delta.x*body.sa+delta.z*body.ca-body.z;return local;
@@ -148,10 +159,10 @@ export function walkingRailHeight(world,segments,point,previousHeight,stepHeight
   return result;
 }
 
-export function walkingRayDistance(bodies,origin,direction,length){
+export function walkingRayDistance(bodies,origin,direction,length,{includeSupports=false}={}){
   let nearest=length;
   for(const body of bodies){
-    if(body.support)continue;
+    if(body.support&&!includeSupports)continue;
     localRay.set(origin,direction).applyMatrix4(body.inverse);
     if(body.box.containsPoint(localRay.origin))return 0;
     if(localRay.intersectBox(body.box,hit)){

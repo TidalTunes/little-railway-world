@@ -27,6 +27,25 @@ test('two lake shores, offshore islets, a mountain pass and distinct drylands ar
   assert.equal(biomeAt(world,-82,-43),'forest');assert.equal(biomeAt(world,172,-55),'desert');assert.equal(biomeAt(world,-24,112),'farmland');
 });
 
+test('opt-in horizontal scaling enlarges terrain while retaining heights and bounded mountain detail',()=>{
+  const original=createFrontierIsland(),scaled=createFrontierIsland({scale:2}),world=generateWorld({...scaled,gameplay:{}},{detail:'network'});
+  assert.deepEqual(scaled.bounds,{width:1008,depth:792});
+  assert.equal(scaled.biomes.geography.landInterior.length,4);assert.equal(scaled.biomes.geography.lakes.length,2);
+  assert.equal(scaled.density,original.density);assert.equal(scaled.minTurnRadius,original.minTurnRadius);
+  for(const [index,mountain]of scaled.mountains.entries()){
+    const before=original.mountains[index];assert.equal(mountain.height,before.height);assert.equal(mountain.range.snowLine,before.range.snowLine);
+    assert.equal(mountain.radius,before.radius*2);assert.equal(mountain.range.cellSize,before.range.cellSize*2);
+    assert.equal((mountain.range.bounds.maxX-mountain.range.bounds.minX)/mountain.range.cellSize,(before.range.bounds.maxX-before.range.bounds.minX)/before.range.cellSize,'larger terrain does not multiply mountain facet density');
+  }
+  for(const [index,river]of scaled.rivers.entries())assert.equal(river.width,original.rivers[index].width*2);
+  for(const [x,z]of [[4,-38],[-148,-87],[-247,0],[247,0],[175,0]])assert.equal(biomeAt(world,x*2,z*2),'ocean');
+  for(const [x,z]of [[220,-113],[-222,118],[199,160]])assert.ok(fitsBiome(world,['forest','plains','farmland','desert'],x*2,z*2,1));
+  assert.deepEqual(worldSurface(world,-62,-248),{type:'ground',height:0},'the enlarged mountain pass remains open');
+  assert.equal(biomeAt(world,-164,-86),'forest');assert.equal(biomeAt(world,344,-110),'desert');
+  assert.deepEqual(createFrontierIsland(),original,'the archived frontier keeps its original size');
+  for(const scale of [0,-1,NaN,Infinity,'2'])assert.throws(()=>createFrontierIsland({scale}),/positive and finite/);
+});
+
 test('the larger map keeps six trading villages and every regional rival on a connected range-limited network',()=>{
   for(const seed of ['first-settlement-v1','another-world',19]){
     const world=generateWorld(createSettlementWorld({seed}),{detail:'network'}),{starterHouse,spawn,farmVillages,playerBots}=world.gameplay;

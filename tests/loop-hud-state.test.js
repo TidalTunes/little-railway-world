@@ -17,9 +17,9 @@ test('having complete routes does not select or enable a train purchase until a 
 
 test('purchase eligibility requires an explicitly selected owned circuit and enough resources',()=>{
   const props={city,ownerId:'teal',selectedLoopId:loop.id,walking:false};
-  const short=loopHudState({...props,resources:{resources:99}});
-  assert.equal(short.canBuy,false);assert.equal(short.shortfall,1);assert.equal(short.cost,100);
-  const ready=loopHudState({...props,resources:{resources:100}});
+  const short=loopHudState({...props,resources:{resources:49}});
+  assert.equal(short.canBuy,false);assert.equal(short.shortfall,1);assert.equal(short.cost,50);
+  const ready=loopHudState({...props,resources:{resources:50}});
   assert.equal(ready.canBuy,true);assert.equal(ready.showRoutes,true);assert.equal(ready.selected,loop);
   assert.equal(ready.shortfall,0);assert.deepEqual(ready.cargo,{resources:20,food:2});
   for(const stock of [NaN,Infinity,undefined])assert.equal(loopHudState({...props,resources:{resources:stock}}).canBuy,false);
@@ -29,7 +29,7 @@ test('purchase eligibility requires an explicitly selected owned circuit and eno
 
 test('train quotes use the flat shared engine price regardless of route length or stale cached quotes',()=>{
   const uncached={...loop,cost:undefined},state=loopHudState({city:{...city,loops:[uncached]},ownerId:'teal',selectedLoopId:loop.id,walking:false,resources:{resources:100}});
-  assert.equal(state.cost,100);assert.equal(state.costResource,'resources');assert.equal(state.canBuy,true);
+  assert.equal(state.cost,50);assert.equal(state.costResource,'resources');assert.equal(state.canBuy,true);
 });
 
 test('a removed selected circuit clears selection instead of switching purchases to another route',()=>{
@@ -90,7 +90,7 @@ test('selected route status distinguishes queues, traffic and station loading',(
   ];
   const state=loopHudState({city,ownerId:'teal',selectedLoopId:loop.id,trains,walking:false});
   assert.equal(state.trainStatus.label,'1 queued · 1 in traffic · 1 loading · 1 running');
-  assert.deepEqual(state.trainStatus.counts,{queued:1,traffic:1,loading:1,moving:1});
+  assert.deepEqual(state.trainStatus.counts,{queued:1,route:0,traffic:1,loading:1,moving:1});
   assert.equal(loopTrainStatus(trains,'empty','home').label,'');
 });
 

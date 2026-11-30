@@ -1,7 +1,7 @@
 const SAMPLE=.75,CONTACT=3.5,HEIGHT=2.4,PADDING=3.5,HALF_CAR=1.24,EPS=1e-8;
 const wrap=(value,length)=>((value%length)+length)%length;
 const stableId=(a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true});
-const routeOf=train=>train.loop??train.route;
+const routeOf=train=>train.trafficRoute??train.loop??train.route;
 
 /** Atomic right-of-way for physical crossings. Unlike ordinary following
  * blocks, every conflicting approach to one crossing shares a single lease.
@@ -12,16 +12,16 @@ export function createRailConflictZones({sample,spacing=2.6,deceleration=6}={}){
   let zones=[],totalSamples=0,sampleCalls=0,builds=0,tick=0;
   const waiting=new Map();
   const point={x:0,y:0,z:0,tangent:{x:0,y:0,z:1}};
-  const valid=train=>train&&Number.isFinite(train.distance)&&Number.isFinite(train.origin??0);
+  const valid=train=>train&&Number.isFinite(train.distance)&&Number.isFinite(train.trafficOrigin??train.origin??0);
   function profile(train){
-    const route=routeOf(train),length=train.routeLength??route?.length;
+    const route=routeOf(train),length=train.trafficRoute?.length??train.routeLength??route?.length;
     if(!route||typeof route!=='object'||!Number.isFinite(length)||length<=0)return null;
     let result=cached.get(route);if(result)return result;
     const count=Math.max(4,Math.ceil(length/SAMPLE)),step=length/count;
     result={route,length,count,step,offset:totalSamples,points:new Float64Array(count*3),headings:new Float64Array(count*2),zones:[]};
     for(let i=0;i<count;i++){
       point.tangent.x=point.tangent.z=NaN;
-      const p=sample(train,i*step-(train.origin??0),point);sampleCalls++;
+      const p=sample(train,i*step-(train.trafficOrigin??train.origin??0),point);sampleCalls++;
       if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.z))return null;
       result.points.set([p.x,Number.isFinite(p.y)?p.y:0,p.z],i*3);
       const dx=p.tangent?.x,dz=p.tangent?.z,n=Math.hypot(dx??0,dz??0);
@@ -31,7 +31,7 @@ export function createRailConflictZones({sample,spacing=2.6,deceleration=6}={}){
       const before=wrap(i-1,count)*3,after=wrap(i+1,count)*3,dx=result.points[after]-result.points[before],dz=result.points[after+2]-result.points[before+2],n=Math.hypot(dx,dz);
       result.headings[i*2]=n>EPS?dx/n:1;result.headings[i*2+1]=n>EPS?dz/n:0;
     }
-    totalSamples+=count;cached.set(route,result);profiles.push(result);return result;
+    cached.set(route,result);return result;
   }
   function rebuild(trains){
     builds++;const parent=new Int32Array(totalSamples);parent.fill(-1);
@@ -95,13 +95,28 @@ export function createRailConflictZones({sample,spacing=2.6,deceleration=6}={}){
   }
   function prepare(trains){
     const live=new Set(trains.filter(valid).map(routeOf));let changed=false;
-    for(let i=profiles.length-1;i>=0;i--)if(!live.has(profiles[i].route)){cached.delete(profiles[i].route);profiles.splice(i,1);changed=true;}
-    const before=profiles.length;for(const train of trains)if(valid(train))profile(train);changed||=profiles.length!==before;
+    for(let i=profiles.length-1;i>=0;i--)if(!live.has(profiles[i].route)){profiles.splice(i,1);changed=true;}
+    const retained=new Set(profiles);
+    for(const train of trains)if(valid(train)){const p=profile(train);if(p&&!retained.has(p)){profiles.push(p);retained.add(p);changed=true;}}
     if(changed){totalSamples=0;for(const p of profiles){p.offset=totalSamples;totalSamples+=p.count;}rebuild(trains);}
+  }
+  // Evaluate a departure before publishing its changed route to the fleet.
+  // Otherwise rebuilding a merged zone would adopt two incompatible trains
+  // already inside it and let them meet nose-to-nose. Cached inactive profiles
+  // are retained weakly so retries do not resample the whole railway.
+  function canReroute(candidate,trains=[]){
+    prepare([...trains,candidate]);const p=profile(candidate);if(!p)return false;
+    for(const zone of p.zones){
+      if(!touches(candidate,p,zone.routes.get(p)))continue;
+      for(const train of trains)if(train.id!==candidate.id&&train.active!==false&&valid(train)){
+        const q=profile(train),intervals=zone.routes.get(q);if(intervals&&touches(train,q,intervals))return false;
+      }
+    }
+    return true;
   }
   const backLength=train=>Math.max(0,(train.carCount??train.cars?.length??1)-1)*spacing+HALF_CAR;
   function touches(train,p,intervals){
-    const front=(train.origin??0)+train.distance+HALF_CAR,back=(train.origin??0)+train.distance-backLength(train);
+    const front=(train.trafficOrigin??train.origin??0)+train.distance+HALF_CAR,back=(train.trafficOrigin??train.origin??0)+train.distance-backLength(train);
     for(const interval of intervals){
       const shift=Math.floor((front-interval.start)/p.length)*p.length;
       if(interval.start+shift<front-EPS&&interval.end+shift>back+EPS)return true;
@@ -109,7 +124,7 @@ export function createRailConflictZones({sample,spacing=2.6,deceleration=6}={}){
     return false;
   }
   function clearance(train,p,intervals){
-    const front=(train.origin??0)+train.distance+HALF_CAR;let best=Infinity;
+    const front=(train.trafficOrigin??train.origin??0)+train.distance+HALF_CAR;let best=Infinity;
     for(const interval of intervals){
       const shift=Math.floor((front-interval.start)/p.length)*p.length;
       if(front<=interval.end+shift+EPS)return 0;
@@ -146,7 +161,7 @@ export function createRailConflictZones({sample,spacing=2.6,deceleration=6}={}){
     for(const id of waiting.keys())if(!active.has(id))waiting.delete(id);
     const requests=[],wantedById=new Map();
     for(const [id,{train,p}]of active){
-      const speed=Math.max(0,train.speed??0),braking=speed*speed/(2*deceleration),front=(train.origin??0)+train.distance+HALF_CAR;
+      const speed=Math.max(0,train.speed??0),braking=speed*speed/(2*deceleration),front=(train.trafficOrigin??train.origin??0)+train.distance+HALF_CAR;
       const bodyLength=HALF_CAR+backLength(train),wanted=new Set(),passages=[];
       let horizon=braking+6+Math.max(0,train.maxAdvance??0),nearest=Infinity;
       for(const zone of p.zones){
@@ -196,6 +211,6 @@ export function createRailConflictZones({sample,spacing=2.6,deceleration=6}={}){
     }
     return result;
   }
-  return {canSpawn,limits,release,clear(){waiting.clear();for(const zone of zones){zone.owners.clear();zone.entered.clear();}},
+  return {canReroute,canSpawn,limits,release,clear(){waiting.clear();for(const zone of zones){zone.owners.clear();zone.entered.clear();}},
     get stats(){return {profiles:profiles.length,zones:zones.length,samples:sampleCalls,builds};}};
 }

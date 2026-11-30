@@ -32,14 +32,14 @@ test('military purchases use the combat prices and refuse unavailable or unaffor
   try{
     assert.equal(hud.buy('soldier'),false);assert.match(nodes.zone.textContent,/Spawn zone.*½ damage/);
     for(const unit of MILITARY_PURCHASES){assert.equal(unit.resources,MILITARY_RULES[unit.kind].cost.resources);assert.equal(unit.food,MILITARY_RULES[unit.kind].cost.food);assert.equal(unit.cityLevel,MILITARY_RULES[unit.kind].cityLevel);assert.equal(nodes[unit.kind].getAttribute('aria-keyshortcuts'),unit.key);}
-    hud.update({resources:300,food:0,cityLevel:5,available:true});assert.equal(nodes.soldier.disabled,true);assert.equal(nodes.tank.disabled,false);
-    nodes.soldier.dispatch('click');assert.deepEqual(buys,[]);assert.match(nodes.soldier.title,/Needs 3 more Food/);
-    hud.update({resources:300,food:0,cityLevel:5,available:true});assert.equal(nodes.tank.disabled,false);
+    hud.update({resources:150,food:0,cityLevel:5,available:true});assert.equal(nodes.soldier.disabled,true);assert.equal(nodes.tank.disabled,false);
+    nodes.soldier.dispatch('click');assert.deepEqual(buys,[]);assert.match(nodes.soldier.title,/Needs 2 more Food/);
+    hud.update({resources:150,food:0,cityLevel:5,available:true});assert.equal(nodes.tank.disabled,false);
     nodes.tank.dispatch('click');assert.deepEqual(buys,['tank']);
     for(const kind of ['tank','artillery','helicopter']){
       assert.doesNotMatch(nodes[kind].title,/Food/);assert.equal(nodes[`${kind}-cost`].children.length,1);
     }
-    hud.update({resources:25,food:3,cityLevel:5,available:true});assert.equal(hud.buy('soldier'),true);assert.equal(hud.buy('tank'),false);assert.equal(nodes.tank.disabled,true);assert.match(nodes.tank.title,/275 more Resources/);
+    hud.update({resources:15,food:2,cityLevel:5,available:true});assert.equal(hud.buy('soldier'),true);assert.equal(hud.buy('tank'),false);assert.equal(nodes.tank.disabled,true);assert.match(nodes.tank.title,/135 more Resources/);
     hud.update({resources:500,food:100,cityLevel:5,available:false});assert.equal(hud.buy('helicopter'),false);assert.match(nodes.helicopter.title,/No spawn zone/);
     hud.update({resources:500,food:100,cityLevel:5,available:false,disabledReason:'Changing view'});assert.match(nodes.tank.title,/Changing view/);assert.doesNotMatch(nodes.tank.title,/No spawn zone/);
     hud.update({resources:500,food:100,cityLevel:5,visible:false});assert.equal(hud.buy('helicopter'),false);
@@ -51,10 +51,10 @@ test('city growth unlocks infantry, helicopters, tanks and artillery at their ow
   const {hud,nodes}=fixture();
   try{
     assert.deepEqual(MILITARY_PURCHASES.map(({kind,key,cityLevel,resources,food})=>({kind,key,cityLevel,resources,food})),[
-      {kind:'soldier',key:'1',cityLevel:2,resources:25,food:3},
-      {kind:'tank',key:'2',cityLevel:4,resources:300,food:0},
-      {kind:'artillery',key:'3',cityLevel:5,resources:400,food:0},
-      {kind:'helicopter',key:'4',cityLevel:3,resources:250,food:0},
+      {kind:'soldier',key:'1',cityLevel:2,resources:15,food:2},
+      {kind:'tank',key:'2',cityLevel:4,resources:150,food:0},
+      {kind:'artillery',key:'3',cityLevel:5,resources:200,food:0},
+      {kind:'helicopter',key:'4',cityLevel:3,resources:125,food:0},
     ]);
     for(const cityLevel of [0,1,2,3,4,5,1]){
       hud.update({resources:500,food:100,available:true,cityLevel});

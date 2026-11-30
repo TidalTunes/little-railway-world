@@ -92,6 +92,9 @@ test('a long shared circuit is one itinerary per home, with every station retain
     assert.equal(routes[0].cityIds.length,count);assert.equal(routes[0].cityIds[0],`city-${i}`);
     assert.equal(routes[0].stops.length,count);assert.equal(network.loops(`city-${i}`),routes);
   }
+  const large=network.optimizeRoute('city-0',snapshot.stations.map(station=>station.cityId));
+  assert.equal(large.cityIds.length,count,'the bounded large-service fallback keeps every purchased destination');
+  assert.ok(Math.abs(large.length-length*2)<1e-6,'the fallback follows the same shortest complete ring');
 });
 
 test('one-way spurs and displaced joins never become purchasable round trips',()=>{
